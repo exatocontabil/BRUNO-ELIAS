@@ -69,4 +69,17 @@ assert esperar_ate(lambda: len(procs) >= 2) and (d / 'caddy.pid').exists()      
 fim.set(); t3.join(5); assert not t3.is_alive() and not (d / 'caddy.pid').exists() and not procs[-1].vivo                              # parou: desligou e limpou
 # o cadeado não tenta instalar o certificado sozinho (isso abriria uma janela de segurança no Windows): o instalador já fez
 assert 'skip_install_trust' in en.caddyfile('a.b')
+# HTTP/3 desligado (deixava o site lento no Windows 10), no cadeado novo e no antigo
+assert 'protocols h1 h2' in en.caddyfile('a.b')
+antigo = '{\n\tauto_https disable_redirects\n}\nfiscal.x.com {\n\ttls internal\n}\n'
+assert 'protocols h1 h2' in en.sem_http3(antigo) and en.sem_http3(en.sem_http3(antigo)) == en.sem_http3(antigo) and en.sem_http3('site {\n}\n') == 'site {\n}\n'
+pl = Path(tempfile.mkdtemp(prefix='legado_')); (pl / 'Caddyfile').write_text(antigo, encoding='utf-8'); chamadas = []
+class R: returncode = 0
+assert en.ajustar_legado(pl, rodar=lambda c: chamadas.append(c[1]) or R()) is True
+assert 'protocols h1 h2' in (pl / 'Caddyfile').read_text(encoding='utf-8') and (pl / 'Caddyfile.antes_http3').read_text(encoding='utf-8') == antigo
+assert en.ajustar_legado(pl, rodar=lambda c: R()) is False                            # segunda vez: já está feito
+pl2 = Path(tempfile.mkdtemp(prefix='legado_')); (pl2 / 'Caddyfile').write_text(antigo, encoding='utf-8'); (pl2 / 'caddy.exe').write_text('x')
+class Ruim: returncode = 1
+assert en.ajustar_legado(pl2, rodar=lambda c: Ruim()) is False and (pl2 / 'Caddyfile').read_text(encoding='utf-8') == antigo          # não passou na conferência: nada muda
+assert en.ajustar_legado(Path(tempfile.mkdtemp()), rodar=lambda c: R()) is False        # sem arquivo: não quebra
 print('Exato Web (endereço seguro): OK')

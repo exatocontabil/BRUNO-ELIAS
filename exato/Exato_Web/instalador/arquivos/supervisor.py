@@ -79,6 +79,11 @@ def principal():
     except (OSError, ValueError): pass
     pidf.write_text(str(os.getpid()), encoding='ascii')
     ligar_endereco(); parar_caddy = threading.Event()
+    if sys.platform == 'win32':
+        try:
+            import endereco
+            if endereco.configurado(dados).get('modo') != 'novo': threading.Thread(target=endereco.ajustar_legado, daemon=True, name='cadeado-antigo').start()          # cadeado antigo: desliga o HTTP/3 (deixava o site lento)
+        except Exception: pass
     try:
         import endereco
         threading.Thread(target=endereco.supervisionar_caddy, args=(RAIZ, dados, parar_caddy), daemon=True, name='cadeado').start()

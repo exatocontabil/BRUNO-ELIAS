@@ -31,7 +31,37 @@ def arquivo_marca(dados): return pasta_caddy(dados) / 'configurado.json'
 
 
 def caddyfile(nome, porta_site=8443):
-    return ('{\n\tauto_https disable_redirects\n\tskip_install_trust\n}\n' + f'{normalizar(nome)} {{\n\ttls internal\n\tencode gzip\n\treverse_proxy 127.0.0.1:{int(porta_site)}\n}}\n')
+    return ('{\n\tauto_https disable_redirects\n\tskip_install_trust\n\tservers {\n\t\tprotocols h1 h2\n\t}\n}\n' + f'{normalizar(nome)} {{\n\ttls internal\n\tencode gzip\n\treverse_proxy 127.0.0.1:{int(porta_site)}\n}}\n')
+
+
+PASTA_LEGADO = Path('C:/ExatoWeb/caddy')
+
+
+def sem_http3(texto):
+    """Devolve o texto do Caddyfile com o canal HTTP/3 desligado (ele trava navegadores no Windows 10: site lento e "demorou muito para responder"). Se já está desligado ou o texto não tem o bloco de opções, devolve igual."""
+    if 'protocols' in texto: return texto
+    i = texto.find('{')
+    if i < 0 or texto[:i].strip(): return texto          # sem bloco de opções no começo: não mexe
+    j = texto.find('\n', i)
+    return texto if j < 0 else texto[:j + 1] + '\tservers {\n\t\tprotocols h1 h2\n\t}\n' + texto[j + 1:]
+
+
+def ajustar_legado(pasta=None, rodar=None):
+    """Instalação antiga (cadeado em C:\\ExatoWeb): desliga o HTTP/3 no arquivo de configuração e pede ao Caddy para reler. Guarda cópia do original (.antes_http3). True se mudou algo."""
+    pasta = Path(pasta or PASTA_LEGADO); cfg = pasta / 'Caddyfile'; exe = pasta / 'caddy.exe'; rodar = rodar or (lambda c: _rodar(c, timeout=30))
+    try:
+        antigo = cfg.read_text(encoding='utf-8'); novo = sem_http3(antigo)
+        if novo == antigo: return False
+        copia = cfg.with_name('Caddyfile.antes_http3')
+        if not copia.exists(): copia.write_text(antigo, encoding='utf-8')
+        tmp = cfg.with_name('Caddyfile.novo'); tmp.write_text(novo, encoding='utf-8')
+        if exe.exists():
+            if rodar([str(exe), 'validate', '--config', str(tmp), '--adapter', 'caddyfile']).returncode != 0:
+                tmp.unlink(missing_ok=True); return False          # não passou na conferência: deixa como está
+        tmp.replace(cfg)
+        if exe.exists(): rodar([str(exe), 'reload', '--config', str(cfg), '--adapter', 'caddyfile'])
+        return True
+    except Exception: return False
 
 
 def ambiente(dados):
