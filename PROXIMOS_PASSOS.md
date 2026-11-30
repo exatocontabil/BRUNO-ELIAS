@@ -431,3 +431,4 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 ## 2026-11-30 — "Salvar a senha" não salvava
 - Causa provável: a senha era entregue ao navegador (`credentials.store`) e a página trocava logo depois, o que fecha a pergunta do navegador. Agora, com a opção marcada, o formulário é enviado do jeito normal e o navegador faz a pergunta dele sozinho; sem a opção, a entrada é em segundo plano (navegador não pergunta).
 - Se ainda não salvar: o Chrome/Edge pode estar com "Oferecer para salvar senhas" desligado, ou o site marcado como "nunca salvar", ou o certificado do cadeado não confiável neste computador.
+- Tentativa 2 (salvar senha): a tela de entrada deixa de mandar `Cache-Control: no-store` (usa `no-cache, private`), caso isso impeça a pergunta do Chrome. Teste do usuário: manual funciona; a pergunta automática não apareceu na .29.

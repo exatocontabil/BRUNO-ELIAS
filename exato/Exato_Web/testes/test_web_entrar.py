@@ -11,6 +11,7 @@ app = criar_app(importador=cm.ImportadorFalso()); core = app.state.core; config.
 core.db_auth_register_user('Admin', 'admin@exemplo.com.br', 'SenhaForte#2026')
 c = TestClient(app, base_url='http://testserver', follow_redirects=False)
 t = c.get('/login').text
+assert 'no-store' not in c.get('/login').headers.get('cache-control', '')          # sem no-store a tela de entrada deixa o navegador oferecer guardar a senha
 assert 'id="salvar-senha"' in t and 'Salvar a senha neste computador' in t and '/static/entrar.js' in t
 assert re.search(r'id="salvar-linha"[^>]*\bhidden\b', t) and re.search(r'id="salvar-ajuda"[^>]*\bhidden\b', t)          # escondida até o navegador provar que sabe guardar
 assert 'autocomplete="username"' in t and 'autocomplete="current-password"' in t                                         # o navegador reconhece os campos

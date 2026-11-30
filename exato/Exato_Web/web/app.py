@@ -81,7 +81,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         c.update({'request': request, 'csrf': tk, 'usuario': user, 'atu_nova': ((motor.cfg.get('atualizacao') or {}).get('nova', '') if (user or {}).get('role') == 'admin' else ''), 'pp_pendente': _pp_pendente(user), **_disco_ctx(user), 'rotulos': ROTULOS_TIPO, 'asset_v': int(max((f.stat().st_mtime for f in (AQUI / 'static').iterdir() if f.is_file()), default=0))})
         resp = tpl.TemplateResponse(request, nome, c, status_code=status)
         if 'exato_csrf' not in request.cookies: cookie(resp, 'exato_csrf', tk, 86400 * 30, http_only=False)
-        resp.headers['Cache-Control'] = 'no-store'
+        resp.headers['Cache-Control'] = 'no-cache, private' if nome == 'login.html' else 'no-store'          # tela de entrada: sem "no-store", para o navegador oferecer guardar a senha
         return resp
 
     def csrf_ok(request, csrf):
