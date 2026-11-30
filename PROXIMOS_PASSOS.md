@@ -427,3 +427,7 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 - Sintoma: site "caindo"/muito lento só pelo endereço com cadeado (rápido por localhost). Desligar o HTTP/3 no Chrome melhorou.
 - Feito: o cadeado novo já nasce com HTTP/3 desligado; o cadeado antigo (C:\ExatoWeb) é ajustado sozinho pelo supervisor (cópia do original em Caddyfile.antes_http3, confere antes de trocar, pede ao Caddy para reler). `endereco.sem_http3`/`ajustar_legado`.
 - Falta confirmar no AUXILIAR2 depois da atualização (Chrome com HTTP/3 ligado de novo).
+
+## 2026-11-30 — "Salvar a senha" não salvava
+- Causa provável: a senha era entregue ao navegador (`credentials.store`) e a página trocava logo depois, o que fecha a pergunta do navegador. Agora, com a opção marcada, o formulário é enviado do jeito normal e o navegador faz a pergunta dele sozinho; sem a opção, a entrada é em segundo plano (navegador não pergunta).
+- Se ainda não salvar: o Chrome/Edge pode estar com "Oferecer para salvar senhas" desligado, ou o site marcado como "nunca salvar", ou o certificado do cadeado não confiável neste computador.

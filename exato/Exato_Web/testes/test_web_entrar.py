@@ -16,9 +16,9 @@ assert re.search(r'id="salvar-linha"[^>]*\bhidden\b', t) and re.search(r'id="sal
 assert 'autocomplete="username"' in t and 'autocomplete="current-password"' in t                                         # o navegador reconhece os campos
 assert 'o Exato nunca guarda a sua senha' in t
 js = (RAIZ / 'web' / 'static' / 'entrar.js').read_text(encoding='utf-8')
-assert 'PasswordCredential' in js and 'credentials.store' in js
+assert 'credentials.store' not in js and 'cb.checked' in js
 # a senha NUNCA vai para o armazenamento da página nem para outro lugar além do cofre do navegador
-assert not re.search(r'(localStorage|sessionStorage)\.setItem\([^)]*senha', js) and js.count('password:senha.value') == 1 and js.count('senha.value') == js.count('password:senha.value') + js.count("senha.value=''"), 'a senha só pode ser lida na chamada do cofre do navegador (e apagada)'
+assert not re.search(r'(localStorage|sessionStorage)\.setItem\([^)]*senha', js) and js.count('senha.value') == js.count("senha.value=''"), 'o script nunca lê a senha (só a apaga)'
 assert 'console.' not in js
 if shutil.which('node'): assert subprocess.run(['node', '--check', str(RAIZ / 'web' / 'static' / 'entrar.js')], capture_output=True).returncode == 0
 # o envio normal continua valendo (sem a opção marcada, ou sem JavaScript)

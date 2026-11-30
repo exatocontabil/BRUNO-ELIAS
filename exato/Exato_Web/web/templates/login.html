@@ -8,7 +8,7 @@
 <input type="hidden" name="csrf" value="{{ csrf }}"><label>E-mail</label><input name="email" type="email" autocomplete="username" required autofocus placeholder="voce@escritorio.com.br">
 <label>Senha</label><input name="senha" type="password" autocomplete="current-password" required placeholder="Sua senha">
 <label class="salvar-linha" id="salvar-linha" hidden><input type="checkbox" id="salvar-senha"><span>Salvar a senha neste computador</span></label>
-<small class="mu salvar-ajuda" id="salvar-ajuda" hidden>O navegador vai perguntar se pode guardar a senha. Ela fica só neste computador: o Exato nunca guarda a sua senha.</small>
+<small class="mu salvar-ajuda" id="salvar-ajuda" hidden>Depois de entrar, o navegador vai perguntar se pode guardar a senha: escolha Salvar. Ela fica só neste computador: o Exato nunca guarda a sua senha.</small>
 <button>Entrar</button></form>
 <script src="/static/entrar.js?v={{ asset_v }}" defer></script>
 <div class="selo-seguro">{{ ic('lock') }}Conexão protegida • verificação em duas etapas</div></div></section></div>{% endblock %}
