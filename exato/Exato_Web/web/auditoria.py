@@ -30,9 +30,10 @@ def _dec(x):
     except Exception: return '0.00'
 
 
-def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=None):
-    """Roda a auditoria. `arquivos`: caminhos dos .xlsx do SAT; `familias`: ['nfe'] / ['nfce'] / ambos; datas 'AAAA-MM-DD'. Devolve o resumo gravado (com o `id`)."""
-    core = nucleo.core(); cnpj = _d(cnpj)
+def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=None, progresso=None):
+    """Roda a auditoria. `arquivos`: caminhos dos .xlsx do SAT; `familias`: ['nfe'] / ['nfce'] / ambos; datas 'AAAA-MM-DD'. Devolve o resumo gravado (com o `id`).
+    `progresso(texto)` (opcional) conta em português em que etapa está (empresa com muitas notas leva minutos)."""
+    core = nucleo.core(); cnpj = _d(cnpj); avisar = progresso or (lambda t: None)
     if len(cnpj) != 14 or not core._is_valid_cnpj(cnpj): raise AuditoriaErro('Escolha a empresa da auditoria.')
     selected = [f for f in FAMILIAS if f in set(familias or [])]
     if not selected: raise AuditoriaErro('Escolha NF-e, NFC-e ou os dois.')
@@ -40,6 +41,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
     arquivos = [Path(a) for a in arquivos]
     if not arquivos: raise AuditoriaErro('Envie o Excel do SAT.')
     grouped = {f: [] for f in selected}; headers = {f: set() for f in selected}; file_family = {}
+    avisar('Lendo o Excel do SAT...')
     for path in arquivos:
         try: parsed = core._xlsx_read_values(path)
         except Exception as exc: raise AuditoriaErro(f'Não consegui ler "{path.name}": {exc}')
@@ -55,6 +57,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
     if faltam: raise AuditoriaErro('Nenhum documento foi encontrado no Excel para: ' + ', '.join(faltam) + '.')
     results = {}
     for fam in selected:
+        avisar(f'Comparando {core.SUPPORTED_FAMILIES[fam]} do SAT com os XMLs do Exato... (com muitas notas isso leva alguns minutos)')
         vistos = set(); sat_rows = []
         for r in grouped[fam]:
             k = core._audit_key(r)
@@ -63,6 +66,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
         res = core.audit_sat_excel_against_xml(cnpj, sat_rows, data_ini, data_fim, family=fam)
         res['family'] = fam; res['family_label'] = core.SUPPORTED_FAMILIES[fam]; res['source_file'] = 'Excel SAT (enviado pelo site)'
         res['source_files'] = [p for p, f in file_family.items() if f == fam]; res['headers'] = sorted(headers[fam]); results[fam] = res
+    avisar('Montando o resultado...')
     combined = core._combine_audit_results(results, selected, [str(a) for a in arquivos], data_ini, data_fim)
     nome = core.db_get_company_name(cnpj) or 'Empresa não identificada'
     try: core._audit_separar_cancelados(combined, cnpj)          # nota cancelada não é "sem correspondência"
@@ -78,6 +82,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
     combined['source_files'] = copias
     try: core._audit_history_save(combined, nome, cnpj, copias)
     except Exception: pass
+    avisar('Gerando o PDF da auditoria...')
     pdf = pasta / f'Auditoria_Fiscal_{cnpj}_{agora.strftime("%Y%m%d")}.pdf'
     try: pdf_auditoria.gerar(core, combined, str(pdf), nome, cnpj, data_ini, data_fim, [Path(c).name for c in copias])          # visual novo
     except Exception:
@@ -96,8 +101,30 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
               'sem_xml': len(combined.get('sat_only') or []), 'so_xml': len(combined.get('xml_only') or []), 'canceladas': len(combined.get('cancelled_xml') or []),
               'divergencias': sum(1 for r in combined.get('audit_rows') or [] if r.get('status') == 'Divergência'), 'sat_total': _dec(combined.get('sat_total')),
               'valor_conciliado': _dec(combined.get('matched_xml_total')), 'pdf': pdf.name, 'faltantes': faltantes, 'busca': None, 'linhas': linhas}
-    (pasta / 'resumo.json').write_text(json.dumps(resumo, ensure_ascii=False, indent=1), encoding='utf-8')
+    avisar('Guardando o resultado...')
+    _gravar(pasta, resumo)
     return resumo
+
+
+def _gravar(pasta, resumo):
+    """Grava o resumo completo (com as linhas) e uma versão LEVE (sem as linhas) para a lista de auditorias abrir rápido mesmo com empresas de milhares de notas."""
+    pasta = Path(pasta)
+    (pasta / 'resumo.json').write_text(json.dumps(resumo, ensure_ascii=False, indent=1), encoding='utf-8')
+    leve = {k: v for k, v in resumo.items() if k != 'linhas'}; leve['linhas_total'] = len(resumo.get('linhas') or [])
+    (pasta / 'resumo_leve.json').write_text(json.dumps(leve, ensure_ascii=False), encoding='utf-8')
+
+
+def ler_leve(aid):
+    """Resumo SEM as linhas (rápido). Auditorias antigas ganham o arquivo leve na primeira vez que aparecem na lista."""
+    if not ID_RE.match(str(aid or '')): return None
+    pasta = pasta_auditorias() / aid
+    try: return json.loads((pasta / 'resumo_leve.json').read_text(encoding='utf-8'))
+    except Exception: pass
+    r = ler(aid)
+    if not r: return None
+    try: _gravar(pasta, r)
+    except OSError: pass
+    return {k: v for k, v in r.items() if k != 'linhas'}
 
 
 def ler(aid):
@@ -113,7 +140,7 @@ def historico(limite=100, cnpj=''):
     out = []
     for p in sorted(pasta_auditorias().iterdir(), reverse=True):
         if not p.is_dir() or not ID_RE.match(p.name): continue
-        r = ler(p.name)
+        r = ler_leve(p.name)
         if not r or (cnpj and r.get('cnpj') != _d(cnpj)): continue
         out.append({k: v for k, v in r.items() if k != 'linhas'})
         if len(out) >= limite: break
@@ -131,7 +158,7 @@ def atualizar(aid, **campos):
     """Acrescenta campos ao resumo de uma auditoria (ex.: o resultado da busca dos XMLs que faltam)."""
     r = ler(aid)
     if not r: return None
-    r.update(campos); (pasta_auditorias() / aid / 'resumo.json').write_text(json.dumps(r, ensure_ascii=False, indent=1), encoding='utf-8'); return r
+    r.update(campos); _gravar(pasta_auditorias() / aid, r); return r
 
 
 def excels_guardados(aid):

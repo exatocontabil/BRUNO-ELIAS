@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import atualizacao, espaco, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
+from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
 from .agendador import Agendador
 from .busca import Motor
 from .cofre import Cofre, CofreErro, carregar_chave_mestra, ler_pfx
@@ -43,6 +43,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     app.state.cofre, app.state.totp, app.state.limite, app.state.core, app.state.sessoes, app.state.dispositivos = cofre, totp, limite, core, sessoes, dispositivos
     motor = Motor(core, cofre, nfse_transport=nfse_transport); motor.manifestador = manif.Manifestador(core, cofre, motor.certificado_para, transporte=manif_transporte); agendador = Agendador(motor); app.state.motor, app.state.agendador = motor, agendador
     app.state.motor = motor
+    tarefas = tf.Tarefas(registrar_erro=lambda e: core.log_exception('Web: tarefa em segundo plano', (type(e), e, e.__traceback__))); app.state.tarefas = tarefas
     if iniciar_agendador: agendador.iniciar()
     motivos = nucleo.modulo('exato_busca_motivos'); situacao = nucleo.modulo('exato_situacao_busca')
 
@@ -1045,8 +1046,8 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if not csrf_ok(request, csrf): return RedirectResponse(_msg('/auditoria', 'erro', 'A página expirou. Tente de novo.'), status_code=303)
         arqs = [a for a in (arquivos or []) if a and a.filename]
         if not arqs or len(arqs) > aud.MAX_ARQUIVOS: return RedirectResponse(_msg('/auditoria', 'erro', f'Envie de 1 a {aud.MAX_ARQUIVOS} arquivos Excel (.xlsx) do SAT.'), status_code=303)
-        import tempfile
-        tmp = Path(tempfile.mkdtemp(prefix='exato_aud_', dir=str(config.DADOS)))
+        import tempfile, shutil
+        tmp = Path(tempfile.mkdtemp(prefix='exato_aud_', dir=str(config.DADOS))); entregue = False
         try:
             caminhos = []
             for i, a in enumerate(arqs, 1):
@@ -1054,13 +1055,34 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
                 dados = await a.read(aud.MAX_ARQUIVO + 1)
                 if len(dados) > aud.MAX_ARQUIVO: return RedirectResponse(_msg('/auditoria', 'erro', f'"{a.filename}" é grande demais.'), status_code=303)
                 p = tmp / f'sat_{i}.xlsx'; p.write_bytes(dados); caminhos.append(p)
-            fams = [f for f, v in (('nfe', tipo_nfe), ('nfce', tipo_nfce)) if v]
-            try: res = await run_in_threadpool(aud.auditar, empresa, caminhos, fams, de, ate, u.get('email', ''))
-            except aud.AuditoriaErro as e: return RedirectResponse(_msg('/auditoria', 'erro', str(e)), status_code=303)
-            log(u, 'AUDITORIA_FEITA', f"{res['id']} {res['status']}")
-            return RedirectResponse('/auditoria/' + res['id'], status_code=303)
+            fams = [f for f, v in (('nfe', tipo_nfe), ('nfce', tipo_nfce)) if v]; email = u.get('email', '')
+            def trabalho(avisar):
+                try:
+                    res = aud.auditar(empresa, caminhos, fams, de, ate, email, progresso=avisar)
+                    log(u, 'AUDITORIA_FEITA', f"{res['id']} {res['status']}"); return '/auditoria/' + res['id']
+                except aud.AuditoriaErro as e: raise tf.TarefaErro(str(e), '/auditoria')
+                finally: shutil.rmtree(tmp, ignore_errors=True)
+            tid = tarefas.iniciar('Auditando as notas', trabalho, u['id'], voltar='/auditoria', chave='auditoria:' + re.sub(r'\D', '', empresa))
+            if not tid: return RedirectResponse(_msg('/auditoria', 'erro', 'Já existe uma auditoria dessa empresa em andamento. Espere terminar.'), status_code=303)
+            entregue = True; return RedirectResponse('/tarefa/' + tid, status_code=303)          # responde na hora: a página de andamento acompanha
         finally:
-            import shutil; shutil.rmtree(tmp, ignore_errors=True)
+            if not entregue: shutil.rmtree(tmp, ignore_errors=True)
+
+    @app.get('/tarefa/{tid}', response_class=HTMLResponse)
+    def tarefa_tela(request: Request, tid: str):
+        u, r = exigir(request)
+        if r: return r
+        t = tarefas.estado(tid, u['id'], u.get('role') == 'admin')
+        if not t: return RedirectResponse('/situacao', status_code=303)
+        return pagina(request, 'tarefa.html', {'t': t, 'tela': 'auditoria' if t['voltar'].startswith('/auditoria') else ('manifestacao' if t['voltar'].startswith('/manifestacao') else '')}, user=u)
+
+    @app.get('/tarefa/{tid}/estado')
+    def tarefa_estado(request: Request, tid: str):
+        u, r = exigir(request)
+        if r: return JSONResponse({'erro': 'Entre de novo.'}, status_code=401)
+        t = tarefas.estado(tid, u['id'], u.get('role') == 'admin')
+        if not t: return JSONResponse({'erro': 'Tarefa não encontrada.'}, status_code=404, headers={'Cache-Control': 'no-store'})
+        return JSONResponse(t, headers={'Cache-Control': 'no-store'})
 
     @app.get('/auditoria/{aid}', response_class=HTMLResponse)
     def auditoria_resultado(request: Request, aid: str, situacao: str = ''):
@@ -1352,11 +1374,17 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         d = re.sub(r'\D', '', empresa)
         if len(d) != 14: return RedirectResponse(_msg('/manifestacao', 'erro', 'Escolha a empresa.'), status_code=303)
         if not confirmo: return RedirectResponse(_msg('/manifestacao', 'erro', 'Marque a confirmação: a Ciência da Operação é registrada na SEFAZ em nome da empresa.'), status_code=303)
-        res = await run_in_threadpool(motor.manifestar, d, manif.LIMITE_PADRAO, u.get('email', ''))
-        log(u, 'MANIFESTACAO_CIENCIA', f"{d} registradas={res['registradas']} erros={len(res['erros'])}")
-        partes = [f"{res['registradas']} ciência(s) registrada(s)"] + ([f"{res['ja']} já estavam registradas"] if res['ja'] else []) + ([f"{res['restantes']} ainda pendentes (clique de novo)"] if res['restantes'] else [])
-        if res['erros']: return RedirectResponse(_msg('/manifestacao', 'erro', ' • '.join(partes) + ' • ' + ' | '.join(res['erros'][:3])), status_code=303)
-        return RedirectResponse(_msg('/manifestacao', 'ok', ' • '.join(partes) + '. O XML completo chega na próxima busca.'), status_code=303)
+        email = u.get('email', '')
+        def trabalho(avisar):
+            avisar('Registrando a Ciência da Operação na SEFAZ... (até ' + str(manif.LIMITE_PADRAO) + ' notas por vez)')
+            res = motor.manifestar(d, manif.LIMITE_PADRAO, email)
+            log(u, 'MANIFESTACAO_CIENCIA', f"{d} registradas={res['registradas']} erros={len(res['erros'])}")
+            partes = [f"{res['registradas']} ciência(s) registrada(s)"] + ([f"{res['ja']} já estavam registradas"] if res['ja'] else []) + ([f"{res['restantes']} ainda pendentes (clique de novo)"] if res['restantes'] else [])
+            if res['erros']: return _msg('/manifestacao', 'erro', ' • '.join(partes) + ' • ' + ' | '.join(res['erros'][:3]))
+            return _msg('/manifestacao', 'ok', ' • '.join(partes) + '. O XML completo chega na próxima busca.')
+        tid = tarefas.iniciar('Registrando a Ciência da Operação', trabalho, u['id'], voltar='/manifestacao', chave='manifestacao:' + d)          # responde na hora (a SEFAZ pode demorar)
+        if not tid: return RedirectResponse(_msg('/manifestacao', 'erro', 'Já existe um registro em andamento para essa empresa.'), status_code=303)
+        return RedirectResponse('/tarefa/' + tid, status_code=303)
 
     @app.post('/manifestacao/auto')
     def manifestacao_auto(request: Request, empresa: str = Form(''), ligar: str = Form(''), csrf: str = Form('')):

@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% from "_ui.html" import ic %}{% block titulo %}{{ t.titulo }} — Exato{% endblock %}
+{% block corpo %}<h1>{{ t.titulo }}</h1>
+<div class="card" id="tf-card" data-estado="/tarefa/{{ t.id }}/estado" style="max-width:640px">
+<p><b id="tf-etapa">{{ t.etapa }}</b></p>
+<div id="tf-barra" style="height:6px;border-radius:99px;background:var(--surface2);overflow:hidden"><i style="display:block;width:40%;height:100%;background:var(--brand);animation:desliza 1.3s ease-in-out infinite"></i></div>
+<p class="mu" id="tf-tempo" style="margin-top:10px">Isso pode levar alguns minutos quando a empresa tem muitas notas. <b>Pode sair desta página</b>: o Exato continua trabalhando e o resultado fica guardado.</p>
+<div class="aviso erro" id="tf-erro" hidden>{{ ic('alert') }}<span id="tf-msg"></span></div>
+<p id="tf-volta" hidden><a class="botao sec" id="tf-link" href="{{ t.voltar }}">Voltar</a></p></div>
+<script src="/static/tarefa.js?v={{ asset_v }}" defer></script>{% endblock %}

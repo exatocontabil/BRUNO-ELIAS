@@ -51,8 +51,16 @@ pg = c.get('/auditoria').text; assert 'Nova auditoria' in pg and 'PADARIA TESTE'
 dados = f_ok.read_bytes()
 r = c.post('/auditoria', data={'empresa': CN, 'de': '2026-09-01', 'ate': '2026-09-30', 'tipo_nfe': '1', 'csrf': 'falso'}, files={'arquivos': ('sat.xlsx', dados)}); assert 'erro=' in r.headers['location']          # CSRF
 r = c.post('/auditoria', data={'empresa': CN, 'de': '2026-09-01', 'ate': '2026-09-30', 'tipo_nfe': '1', 'csrf': tk}, files={'arquivos': ('sat.txt', b'x')}); assert 'erro=' in r.headers['location']
-r = c.post('/auditoria', data={'empresa': CN, 'de': '2026-09-01', 'ate': '2026-09-30', 'tipo_nfe': '1', 'csrf': tk}, files={'arquivos': ('sat.xlsx', dados)}); assert r.status_code == 303 and r.headers['location'].startswith('/auditoria/2')
-aid = r.headers['location'].rsplit('/', 1)[1]
+r = c.post('/auditoria', data={'empresa': CN, 'de': '2026-09-01', 'ate': '2026-09-30', 'tipo_nfe': '1', 'csrf': tk}, files={'arquivos': ('sat.xlsx', dados)})
+assert r.status_code == 303 and r.headers['location'].startswith('/tarefa/'), r.headers.get('location')          # responde NA HORA: a auditoria roda em segundo plano
+tid = r.headers['location'].rsplit('/', 1)[1]; pgt = c.get('/tarefa/' + tid); assert pgt.status_code == 200 and 'Auditando as notas' in pgt.text and '/static/tarefa.js' in pgt.text
+import time as _t
+for _ in range(300):
+    est = c.get(f'/tarefa/{tid}/estado').json()
+    if est['pronto'] or est['erro']: break
+    _t.sleep(0.1)
+assert est['pronto'] and est['destino'].startswith('/auditoria/2') and not est['erro'], est
+aid = est['destino'].rsplit('/', 1)[1]
 pg = c.get('/auditoria/' + aid).text; assert 'Baixar o PDF do comparativo' in pg and 'Sem correspondência' in pg and 'PADARIA TESTE' in pg
 pg = c.get('/auditoria/' + aid + '?situacao=Conforme').text; assert 'Sem correspondência</span>' not in pg
 r = c.get('/auditoria/' + aid + '/pdf'); assert r.status_code == 200 and r.content[:4] == b'%PDF' and 'application/pdf' in r.headers['content-type']

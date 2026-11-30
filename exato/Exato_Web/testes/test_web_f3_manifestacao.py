@@ -65,7 +65,13 @@ pg = cl.get('/manifestacao').text; assert 'PADARIA' in pg and 'Ciência' in pg
 n0 = len(chamadas)
 r = cl.post('/manifestacao/agora', data={'empresa': CN, 'csrf': tk}); assert 'erro=' in r.headers['location'] and len(chamadas) == n0          # sem marcar a confirmação não registra
 r = cl.post('/manifestacao/agora', data={'empresa': CN, 'confirmo': '1', 'csrf': 'falso'}); assert 'erro=' in r.headers['location'] and len(chamadas) == n0
-r = cl.post('/manifestacao/agora', data={'empresa': CN, 'confirmo': '1', 'csrf': tk}); assert 'ok=' in r.headers['location'] and len(chamadas) > n0
+r = cl.post('/manifestacao/agora', data={'empresa': CN, 'confirmo': '1', 'csrf': tk}); assert r.headers['location'].startswith('/tarefa/')          # responde na hora, o trabalho segue em segundo plano
+import time as _t
+for _ in range(300):
+    est = cl.get(r.headers['location'] + '/estado').json()
+    if est['pronto'] or est['erro']: break
+    _t.sleep(0.1)
+assert est['pronto'] and 'ok=' in est['destino'] and len(chamadas) > n0, est
 cl.post('/manifestacao/auto', data={'empresa': CN, 'ligar': '1', 'csrf': tk}); assert motor.manif_cfg()['auto'][CN] is True
 cl.post('/manifestacao/ambiente', data={'homolog': '1', 'csrf': tk}); assert motor.manif_cfg()['homologacao'] is True; assert 'TESTES' in cl.get('/manifestacao').text
 print('Exato Web fase 3 (manifestação): OK')
