@@ -2,6 +2,8 @@ name: Instalador do Exato Web
 
 # Monta o instalador único (Exato_Web_Instalador_<versão>.exe) no Windows, testa instalando/desinstalando de verdade e guarda o resultado.
 # Roda sozinho quando a pasta do instalador muda e pode ser iniciado à mão (Actions > Instalador do Exato Web > Run workflow).
+# Para PUBLICAR a partir de um envio de código (sem abrir o GitHub), escreva [publicar] na mensagem do envio: se os testes passarem, o instalador vai para a página Releases e
+# para o lugar das atualizações (o Exato mostra "Há uma versão nova"). Sem a marca, o envio só monta e testa.
 on:
   workflow_dispatch:
     inputs:
@@ -55,7 +57,7 @@ jobs:
           path: exato/Exato_Web/dist/Exato_Web_Instalador_*.exe
           retention-days: 30
       - name: Publicar na página Releases
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publicar != 'false' }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publicar != 'false') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publicar]')) }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -64,7 +66,7 @@ jobs:
           $tag = 'exato-web-instalador-' + $env:GITHUB_RUN_NUMBER
           gh release create $tag $exe.FullName --title "Instalador do Exato Web ($tag)" --notes "Instalador único do Exato Web. Baixe o arquivo Exato_Web_Instalador e dê dois cliques." --repo $env:GITHUB_REPOSITORY
       - name: Publicar no lugar das atualizações (o Exato confere e baixa sozinho)
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.publicar != 'false' }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.publicar != 'false') || (github.event_name == 'push' && contains(github.event.head_commit.message, '[publicar]')) }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.ATUALIZACOES_TOKEN }}
