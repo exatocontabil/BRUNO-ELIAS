@@ -2,7 +2,7 @@
 
 Espelha o que o programa instalado faz em `_import_sat_audit` e `_finish_sat_audit` (V190) usando as mesmas rotinas de leitura, conferência, análise e PDF.
 Cada auditoria fica numa pasta própria (`<dados>/auditorias/<AAAAMMDD_HHMMSS_CNPJ>/`) com o resumo, o PDF e uma cópia dos Excels do SAT."""
-import json, re, shutil, sys
+import json, threading, re, shutil, sys
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -135,15 +135,39 @@ def ler(aid):
     except Exception: return None
 
 
-def historico(limite=100, cnpj=''):
-    """As auditorias mais recentes primeiro (sem as linhas, para a lista ficar leve)."""
-    out = []
+_trava_leves = threading.Lock(); _construindo = {'ativo': False}
+
+
+def _construir_leves(ids):
+    """Em segundo plano: cria o resumo leve das auditorias antigas (ler o arquivo inteiro de cada uma, com milhares de linhas, é lento e NÃO pode segurar a tela)."""
+    try:
+        for aid in ids:
+            try: ler_leve(aid)
+            except Exception: pass
+    finally: _construindo['ativo'] = False
+
+
+def historico(limite=100, cnpj='', esperar_leves=False):
+    """As auditorias mais recentes primeiro (sem as linhas, para a lista ficar leve). Auditoria antiga ainda sem resumo leve aparece como "carregando" e é preparada em segundo plano
+    (a tela abre na hora; na próxima abertura já está tudo certo). `esperar_leves=True` (testes) prepara antes de devolver."""
+    out = []; faltam = []
     for p in sorted(pasta_auditorias().iterdir(), reverse=True):
         if not p.is_dir() or not ID_RE.match(p.name): continue
-        r = ler_leve(p.name)
+        if (p / 'resumo_leve.json').exists(): r = ler_leve(p.name)
+        elif esperar_leves: r = ler_leve(p.name)
+        else:
+            faltam.append(p.name); partes = p.name.split('_'); c = partes[-1] if partes else ''
+            if cnpj and c != _d(cnpj): continue
+            d, h = (partes[0], partes[1]) if len(partes) >= 3 else ('', '')
+            r = {'id': p.name, 'cnpj': c, 'empresa': 'Carregando os detalhes...', 'por': '', 'periodo': ['', ''], 'status': '', 'sem_xml': '', 'carregando': True,
+                 'criada_em': f'{d[:4]}-{d[4:6]}-{d[6:8]}T{h[:2]}:{h[2:4]}:{h[4:6]}' if len(d) == 8 and len(h) == 6 else ''}
         if not r or (cnpj and r.get('cnpj') != _d(cnpj)): continue
         out.append({k: v for k, v in r.items() if k != 'linhas'})
         if len(out) >= limite: break
+    if faltam:
+        with _trava_leves:
+            if not _construindo['ativo']:
+                _construindo['ativo'] = True; threading.Thread(target=_construir_leves, args=(faltam,), daemon=True, name='auditorias-leves').start()
     return out
 
 

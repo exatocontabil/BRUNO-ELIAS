@@ -131,7 +131,7 @@ def montar_zip(core, motor, ocultar=True, agora=None):
                    + '\r\nEnvie este arquivo ao suporte e diga o que você estava fazendo, o dia e a hora do problema.\r\n')
         z.writestr('resumo.txt', ocultar_f(resumo(core, motor, agora)))
         logs = Path(config.DADOS) / 'logs'
-        for nome, arq in (('registro_do_site.txt', logs / 'servidor_saida.log'), ('registro_do_site_anterior.txt', logs / 'servidor_saida.log.1')):
+        for nome, arq in (('registro_do_site.txt', logs / 'servidor_saida.log'), ('registro_do_site_anterior.txt', logs / 'servidor_saida.log.1'), ('telas_lentas.txt', logs / 'lentidao.log')):
             t = _final(arq)
             if t: z.writestr(nome, ocultar_f(t))
         try:

@@ -1,5 +1,5 @@
 """Exato Web, fase 3: da Auditoria para a busca. Nota do SAT sem XML na Central: o site busca só a faixa em volta dela, confere de novo sozinho e, se a SEFAZ não entrega, explica."""
-import os, sys, tempfile, datetime, time
+import os, time, sys, tempfile, datetime, time
 from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 os.environ['EXATO_WEB_DADOS'] = tempfile.mkdtemp(prefix='exato_web3f_'); os.environ['EXATO_WEB_HTTPS'] = '0'; os.environ['EXATO_WEB_EXIGIR_2FA'] = '0'; os.environ['EXATO_WEB_COFRE_CHAVE'] = 'x'
@@ -42,7 +42,11 @@ c.post('/auditoria/' + res['id'] + '/buscar-faltantes', data={'csrf': 'falso'});
 c.post('/auditoria/' + res['id'] + '/buscar-faltantes', data={'csrf': tk})
 fim = time.time() + 30
 while time.time() < fim and not (aud.ler(res['id']).get('busca')): time.sleep(.05)
-r = aud.ler(res['id']); assert r['busca'] and not motor.estado['rodando'], r['busca']
+r = aud.ler(res['id'])
+for _ in range(200):          # o resultado é gravado ANTES de a trava ser devolvida (poucos milissegundos): espera
+    if not motor.estado['rodando']: break
+    time.sleep(0.02)
+assert r['busca'] and not motor.estado['rodando'], r['busca']
 assert '1 de 2 XML encontrado' in r['busca']['mensagem'] and '1 ainda sem XML' in r['busca']['mensagem'], r['busca']
 assert chamadas and all(cn == CN and ator in (1, '1') for (cn, _t, _n, ator) in chamadas)          # só a empresa e o sentido (saída) da auditoria
 assert core.get_saved_nsu(motor.cfg, CN, 'nfe_emitente') == ponto_antes          # o ponto de continuação da busca normal NÃO foi movido

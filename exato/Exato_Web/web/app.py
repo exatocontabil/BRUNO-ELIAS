@@ -42,7 +42,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     app.state.reiniciar = None
     app.state.cofre, app.state.totp, app.state.limite, app.state.core, app.state.sessoes, app.state.dispositivos = cofre, totp, limite, core, sessoes, dispositivos
     motor = Motor(core, cofre, nfse_transport=nfse_transport); motor.manifestador = manif.Manifestador(core, cofre, motor.certificado_para, transporte=manif_transporte); agendador = Agendador(motor); app.state.motor, app.state.agendador = motor, agendador
-    app.state.motor = motor
+    app.state.motor = motor; app.state.registrar_lenta = lambda req, dur: _registrar_lenta(req, dur)
     tarefas = tf.Tarefas(registrar_erro=lambda e: core.log_exception('Web: tarefa em segundo plano', (type(e), e, e.__traceback__))); app.state.tarefas = tarefas
     if iniciar_agendador: agendador.iniciar()
     motivos = nucleo.modulo('exato_busca_motivos'); situacao = nucleo.modulo('exato_situacao_busca')
@@ -98,9 +98,18 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if u and u.get('must_set_password') and request.url.path != '/conta/senha': return None, RedirectResponse('/conta/senha', status_code=303)          # senha provisória: precisa escolher a sua
         return (u, None) if u else (None, RedirectResponse('/login', status_code=303))
 
+    def _registrar_lenta(request, dur):
+        """Anota (sem dados de ninguém) qual tela demorou e quanto: logs/lentidao.log. Passou de 1 MB, recomeça."""
+        try:
+            arq = config.DADOS / 'logs' / 'lentidao.log'; arq.parent.mkdir(parents=True, exist_ok=True)
+            if arq.exists() and arq.stat().st_size > 1024 * 1024: arq.replace(arq.with_name('lentidao.log.1'))
+            with open(arq, 'a', encoding='utf-8') as f: f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {dur:5.1f} s  {request.method} {request.url.path}\n")
+        except Exception: pass
+
     @app.middleware('http')
     async def cabecalhos(request: Request, call_next):
-        resp = await call_next(request)
+        t0 = time.perf_counter(); resp = await call_next(request); dur = time.perf_counter() - t0
+        if dur > 3.0 and not request.url.path.startswith('/static/'): _registrar_lenta(request, dur)          # tela que demora mais de 3 s: fica anotado para o suporte achar o motivo
         resp.headers.update({'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
                              'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; form-action 'self'"})
         if config.HTTPS: resp.headers['Strict-Transport-Security'] = 'max-age=31536000'

@@ -53,10 +53,26 @@ pasta = aud.pasta_auditorias() / '20260930_100000_11222333000181'; pasta.mkdir(p
 resumo = {'id': pasta.name, 'cnpj': '11222333000181', 'empresa': 'GRANDE LTDA', 'periodo': ['2026-09-01', '2026-09-30'], 'tipos': ['nfe'], 'criada_em': '2026-09-30T10:00:00', 'status': 'ok', 'pdf': 'x.pdf',
           'linhas': [{'situacao': 'Conciliado', 'numero': str(i)} for i in range(10000)]}
 (pasta / 'resumo.json').write_text(json.dumps(resumo), encoding='utf-8')
-h = aud.historico(10); assert len(h) == 1 and h[0]['empresa'] == 'GRANDE LTDA' and 'linhas' not in h[0] and (pasta / 'resumo_leve.json').exists()          # antiga ganha a versão leve
+h = aud.historico(10); assert len(h) == 1 and h[0].get('carregando') and h[0]['cnpj'] == '11222333000181' and h[0]['criada_em'] == '2026-09-30T10:00:00' and 'linhas' not in h[0]          # a lista abre NA HORA (a antiga aparece como "carregando")
+for _ in range(100):
+    if (pasta / 'resumo_leve.json').exists() and not aud._construindo['ativo']: break
+    time.sleep(0.05)
+h = aud.historico(10); assert len(h) == 1 and h[0]['empresa'] == 'GRANDE LTDA' and not h[0].get('carregando') and 'linhas' not in h[0]          # preparada em segundo plano: agora tem tudo
 assert (pasta / 'resumo_leve.json').stat().st_size < 2000 and json.loads((pasta / 'resumo_leve.json').read_text())['linhas_total'] == 10000
 (pasta / 'resumo.json').write_text('arquivo enorme que nao deve ser lido pela lista', encoding='utf-8')
 assert aud.historico(10)[0]['empresa'] == 'GRANDE LTDA'                                   # a lista usa só o arquivo leve
 pasta2 = aud.pasta_auditorias() / '20260930_110000_11222333000181'; pasta2.mkdir(); aud._gravar(pasta2, dict(resumo, id=pasta2.name, linhas=[{'a': 1}]))
+assert [x['id'] for x in aud.historico(10)][:2] == [pasta2.name, pasta.name]
 aud.atualizar(pasta2.name, busca={'mensagem': 'x'}); assert json.loads((pasta2 / 'resumo_leve.json').read_text())['busca'] == {'mensagem': 'x'} and 'linhas' in json.loads((pasta2 / 'resumo.json').read_text())          # atualizar mantém os dois
+# a tela da lista de auditorias abre mesmo com auditorias antigas sem resumo leve
+novo = aud.pasta_auditorias() / '20260930_120000_11222333000181'; novo.mkdir(); (novo / 'resumo.json').write_text(json.dumps(dict(resumo, id=novo.name, linhas=[])), encoding='utf-8')
+r = ana.get('/auditoria'); assert r.status_code == 200 and 'Carregando' in r.text
+# telas lentas ficam anotadas (sem dados de ninguém) para o suporte
+import web.app as _wa
+log_lento = config.DADOS / 'logs' / 'lentidao.log'; assert not log_lento.exists()
+import types as _t2
+app.state.registrar_lenta(_t2.SimpleNamespace(method='GET', url=_t2.SimpleNamespace(path='/auditoria')), 7.42)
+linha = log_lento.read_text(encoding='utf-8').strip(); assert linha.endswith('7.4 s  GET /auditoria') and 'ana' not in linha and '@' not in linha          # só a tela e o tempo, nada de pessoa
+log_lento.write_bytes(b'x' * (1024 * 1024 + 10)); app.state.registrar_lenta(_t2.SimpleNamespace(method='POST', url=_t2.SimpleNamespace(path='/x')), 4.0)
+assert (config.DADOS / 'logs' / 'lentidao.log.1').exists() and log_lento.stat().st_size < 200          # passou de 1 MB: recomeça
 print('Exato Web (tarefas em segundo plano): OK')
