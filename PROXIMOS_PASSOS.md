@@ -436,3 +436,8 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 ## 2026-12-01 — Filtro por data em Documentos fiscais (pedido do usuário)
 - Campos "De" e "Até" (data da nota) na tela Documentos; o botão "Baixar ZIP deste filtro" leva o período junto. Data inválida é ignorada.
 - Pedidos demorados em segundo plano (mesmo padrão da auditoria): "Conferir agora" (atualização), teste do e-mail do Box-e e envio do resumo agora respondem na hora (`/tarefa/<id>`). Ainda síncrono: conferência de NFS-e (GET /nfse com período). Pedir ao usuário qual clique cai, se continuar (telas_lentas.txt).
+
+## 2026-12-01 — Conferência do crédito do Simples (pedido do usuário)
+- Dor: fornecedor do Simples escreve o ICMS nas informações complementares mas não usa o código 101 (permite crédito); o escritório aproveita e cai em malha fiscal.
+- Feito: tela "Crédito do Simples" (menu Fiscal): empresa + período -> em segundo plano lê as NF-e de ENTRADA não canceladas e separa em Divergente / Para conferir / Crédito correto / Sem crédito / Sem dado (fornecedor de regime normal fica fora). PDF e Excel (aba "Divergentes e a conferir" + aba com todas). `web/credito_simples.py`, `web/pdf_credito.py`, teste `test_web_credito_simples.py`.
+- Falta (propostas): aviso no Fechamento do mês ("N notas com crédito divergente, R$ X em risco"); aviso logo depois da busca; texto pronto para o fornecedor; perguntas sem resposta do usuário: como o programa de escrituração lê o crédito (campos do XML x texto) e o que ele faz quando acha (pede nota nova x não aproveita).

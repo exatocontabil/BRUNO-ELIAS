@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
+from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
 from .agendador import Agendador
 from .busca import Motor
 from .cofre import Cofre, CofreErro, carregar_chave_mestra, ler_pfx
@@ -1042,6 +1042,62 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     def _msg(url, tipo, texto):
         from urllib.parse import quote
         return f'{url}?{tipo}=' + quote(texto)
+
+    # ------------------------------------------------------------ conferência do crédito do Simples (compras)
+    def _periodo_mes_anterior():
+        import calendar
+        hoje = time.localtime(); ant = time.localtime(time.mktime((hoje.tm_year, hoje.tm_mon, 1, 0, 0, 0, 0, 0, -1)) - 86400)
+        return f'{ant.tm_year}-{ant.tm_mon:02d}-01', f'{ant.tm_year}-{ant.tm_mon:02d}-{calendar.monthrange(ant.tm_year, ant.tm_mon)[1]:02d}'
+
+    @app.get('/credito-simples', response_class=HTMLResponse)
+    def credito_tela(request: Request, ok: str = '', erro: str = '', empresa: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        ini, fim = _periodo_mes_anterior()
+        return pagina(request, 'credito_simples.html', {'empresas': empresas_lista(), 'hist': cs.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'credito'}, user=u)
+
+    @app.post('/credito-simples')
+    def credito_conferir(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), csrf: str = Form('')):
+        u, r = exigir(request)
+        if r: return r
+        if not csrf_ok(request, csrf): return RedirectResponse(_msg('/credito-simples', 'erro', 'A página expirou. Tente de novo.'), status_code=303)
+        d = re.sub(r'\D', '', empresa)
+        if len(d) != 14 or not core._is_valid_cnpj(d): return RedirectResponse(_msg('/credito-simples', 'erro', 'Escolha a empresa.'), status_code=303)
+        de = de if re.fullmatch(r'\d{4}-\d{2}-\d{2}', de or '') else ''; ate = ate if re.fullmatch(r'\d{4}-\d{2}-\d{2}', ate or '') else ''
+        if not de or not ate or de > ate: return RedirectResponse(_msg('/credito-simples', 'erro', 'Informe o período (De e Até).'), status_code=303)
+        def trabalho(avisar):
+            res = cs.conferir(d, de, ate, progresso=avisar); log(u, 'CREDITO_SIMPLES', f"{res['id']} lidas={res['lidas']}"); return '/credito-simples/' + res['id']
+        tid = tarefas.iniciar('Conferindo o crédito do Simples', trabalho, u['id'], voltar='/credito-simples', chave='credito:' + d)          # empresa grande: responde na hora
+        if not tid: return RedirectResponse(_msg('/credito-simples', 'erro', 'Já existe uma conferência dessa empresa em andamento. Espere terminar.'), status_code=303)
+        return RedirectResponse('/tarefa/' + tid, status_code=303)
+
+    @app.get('/credito-simples/{aid}', response_class=HTMLResponse)
+    def credito_resultado(request: Request, aid: str, grupo: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        res = cs.ler(aid)
+        if not res: return RedirectResponse(_msg('/credito-simples', 'erro', 'Conferência não encontrada.'), status_code=303)
+        grupo = grupo if grupo in cs.GRUPOS else ''
+        linhas = [x for x in res['linhas'] if (x['grupo'] == grupo if grupo else x['grupo'] in ('divergente', 'incompleto'))]
+        return pagina(request, 'credito_simples_resultado.html', {'a': res, 'linhas': linhas[:500], 'total_linhas': len(linhas), 'grupo': grupo, 'rotulo': cs.ROTULO, 'motivo': cs.MOTIVO, 'cnpj_fmt': core._format_cnpj(res['cnpj']), 'tela': 'credito'}, user=u)
+
+    @app.get('/credito-simples/{aid}/pdf')
+    def credito_pdf(request: Request, aid: str):
+        u, r = exigir(request)
+        if r: return r
+        res = cs.ler(aid)
+        if not res: return PlainTextResponse('Conferência não encontrada.', status_code=404)
+        tmp = cs.pasta() / (aid + '.pdf'); pdf_credito.gerar(res, tmp, core); log(u, 'CREDITO_SIMPLES_PDF', aid)
+        return FileResponse(str(tmp), media_type='application/pdf', filename=f"Credito_Simples_{res['cnpj']}_{res['de']}_{res['ate']}.pdf")
+
+    @app.get('/credito-simples/{aid}/xlsx')
+    def credito_xlsx(request: Request, aid: str):
+        u, r = exigir(request)
+        if r: return r
+        res = cs.ler(aid)
+        if not res: return PlainTextResponse('Conferência não encontrada.', status_code=404)
+        tmp = cs.pasta() / (aid + '.xlsx'); cs.gravar_xlsx(res, tmp); log(u, 'CREDITO_SIMPLES_XLSX', aid)
+        return FileResponse(str(tmp), media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename=f"Credito_Simples_{res['cnpj']}_{res['de']}_{res['ate']}.xlsx")
 
     @app.get('/auditoria', response_class=HTMLResponse)
     def auditoria_tela(request: Request, ok: str = '', erro: str = '', empresa: str = ''):
