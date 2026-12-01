@@ -1166,7 +1166,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return pagina(request, 'auditoria.html', {'empresas': empresas_lista(), 'hist': aud.historico(60, empresa), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'auditoria'}, user=u)
 
     @app.post('/auditoria')
-    def auditoria_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''),
+    def auditoria_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''), movimento: str = Form(''),
                                csrf: str = Form(''), arquivos: list[UploadFile] = File(default=[])):
         u, r = exigir(request)
         if r: return r
@@ -1185,7 +1185,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             fams = [f for f, v in (('nfe', tipo_nfe), ('nfce', tipo_nfce)) if v]; email = u.get('email', '')
             def trabalho(avisar):
                 try:
-                    res = aud.auditar(empresa, caminhos, fams, de, ate, email, progresso=avisar)
+                    res = aud.auditar(empresa, caminhos, fams, de, ate, email, progresso=avisar, movimento=movimento)
                     log(u, 'AUDITORIA_FEITA', f"{res['id']} {res['status']}"); return '/auditoria/' + res['id']
                 except aud.AuditoriaErro as e: raise tf.TarefaErro(str(e), '/auditoria')
                 finally: shutil.rmtree(tmp, ignore_errors=True)
@@ -1245,7 +1245,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             partes += r.get('esperar') or []; partes += r.get('erros') or []
             nova = ''
             if r.get('novos'):
-                try: nova = aud.auditar(cnpj, aud.excels_guardados(aid), res['tipos'], res['periodo'][0], res['periodo'][1], email)['id']
+                try: nova = aud.auditar(cnpj, aud.excels_guardados(aid), res['tipos'], res['periodo'][0], res['periodo'][1], email, movimento=res.get('movimento', ''))['id']
                 except Exception: nova = ''
             aud.atualizar(aid, busca={'em': time.strftime('%Y-%m-%dT%H:%M:%S'), 'mensagem': ' • '.join(partes), 'nova': nova})
         except Exception as exc:

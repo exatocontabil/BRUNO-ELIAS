@@ -65,6 +65,18 @@ pg = c.get('/auditoria/' + aid).text; assert 'Baixar o PDF do comparativo' in pg
 pg = c.get('/auditoria/' + aid + '?situacao=Conforme').text; assert 'Sem correspondência</span>' not in pg
 pg = c.get('/auditoria/' + aid).text; assert 'Movimentação' in pg and 'Saída (' in pg and '<th>Mov.</th>' in pg          # escolher entrada ou saída
 assert 'PADARIA TESTE' in c.get('/auditoria/' + aid + '?mov=Saída').text and 'Nada para este filtro' in c.get('/auditoria/' + aid + '?mov=Entrada').text and 'PADARIA TESTE' in c.get('/auditoria/' + aid + '?mov=lixo').text
+# ---- escolher entrada ou saída ANTES de auditar (o Excel do teste só tem saída)
+assert 'name="movimento"' in c.get('/auditoria').text and 'Só entrada' in c.get('/auditoria').text and 'Só saída' in c.get('/auditoria').text
+def rodar_mov(mov):
+    r = c.post('/auditoria', data={'empresa': CN, 'de': '2026-09-01', 'ate': '2026-09-30', 'tipo_nfe': '1', 'movimento': mov, 'csrf': tk}, files={'arquivos': ('sat.xlsx', dados)}); t_ = r.headers['location'].rsplit('/', 1)[1]
+    for _ in range(300):
+        e_ = c.get(f'/tarefa/{t_}/estado').json()
+        if e_['pronto'] or e_['erro']: return e_
+        _t.sleep(0.1)
+e_ = rodar_mov('entrada'); assert e_['erro'] and 'não tem notas de entrada' in e_['erro'], e_          # só entrada, mas o SAT só tem saída: mensagem clara
+e_ = rodar_mov('saida'); assert e_['pronto'] and not e_['erro'], e_; r_ = aud.ler(e_['destino'].rsplit('/', 1)[1]); assert r_['movimento'] == 'saida' and r_['conciliados'] >= 1
+assert 'somente saída' in c.get(e_['destino']).text and c.get(e_['destino'] + '/pdf').content[:4] == b'%PDF'
+e_ = rodar_mov(''); assert e_['pronto'] and aud.ler(e_['destino'].rsplit('/', 1)[1])['movimento'] == ''          # padrão: entrada e saída
 r = c.get('/auditoria/' + aid + '/pdf'); assert r.status_code == 200 and r.content[:4] == b'%PDF' and 'application/pdf' in r.headers['content-type']
 assert c.get('/auditoria/2026010199999999').status_code == 404 and c.get('/auditoria/..%2f..%2fetc/pdf').status_code in (404, 405)
 assert not list(Path(config.DADOS).glob('exato_aud_*'))          # sem sobras de arquivos temporários

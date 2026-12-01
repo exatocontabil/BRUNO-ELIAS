@@ -75,7 +75,7 @@ def gerar(core, resultado, caminho, empresa='', cnpj='', ini='', fim='', arquivo
     nome_tipo = ' + '.join(rotulo_tipo(f) for f in tipos) if multi else str(res.get('family_label') or core.SUPPORTED_FAMILIES.get(fam, 'Documentos fiscais'))
     periodo = f'{core._format_user_date(ini)} a {core._format_user_date(fim)}' if ini and fim else 'Período não informado'
     meta = {'titulo': 'Auditoria fiscal', 'logo': core.LOGO_PATH if getattr(core, 'LOGO_PATH', None) and core.LOGO_PATH.exists() else None, 'empresa_linha': empresa + f'   •   CNPJ {E.cnpj_fmt(cnpj)}',
-            'sub': f'Conciliação {nome_tipo} × XML   •   Período auditado: {periodo}'}
+            'sub': f'Conciliação {nome_tipo} × XML' + {'entrada': '   •   Somente entrada', 'saida': '   •   Somente saída'}.get(str(res.get('movimento') or ''), '') + f'   •   Período auditado: {periodo}'}
     cw = (W - 18) / 4; story = []
     story += [E.lado_a_lado(E.Cartao('Documentos conciliados', str(total('Conforme')), 'SAT e XML conferem', E.VERDE, cw), E.lado_a_lado(E.Cartao('Sem correspondência', str(total('Sem correspondência')), 'só em um dos lados', E.VERDE if not total('Sem correspondência') else E.AMBAR, cw),
               E.lado_a_lado(E.Cartao('Divergências de dados', str(total('Divergência')), 'valor, data ou número', E.VERDE if not total('Divergência') else E.ALERTA, cw), E.Cartao('Valor conciliado', E.dinheiro(core._audit_clean_decimal(res.get('matched_sat_total') or 0)), 'soma dos conciliados', E.AZUL, cw), cw, cw, 6), cw, 2 * cw + 6, 6), cw, 3 * cw + 12, 6),

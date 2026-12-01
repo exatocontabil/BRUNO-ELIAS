@@ -30,10 +30,11 @@ def _dec(x):
     except Exception: return '0.00'
 
 
-def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=None, progresso=None):
+def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=None, progresso=None, movimento=''):
     """Roda a auditoria. `arquivos`: caminhos dos .xlsx do SAT; `familias`: ['nfe'] / ['nfce'] / ambos; datas 'AAAA-MM-DD'. Devolve o resumo gravado (com o `id`).
     `progresso(texto)` (opcional) conta em português em que etapa está (empresa com muitas notas leva minutos)."""
-    core = nucleo.core(); cnpj = _d(cnpj); avisar = progresso or (lambda t: None)
+    core = nucleo.core(); cnpj = _d(cnpj); avisar = progresso or (lambda t: None); movimento = movimento if movimento in ('entrada', 'saida') else ''          # '' = entrada e saída
+    rotulo_mov = {'entrada': 'Entrada', 'saida': 'Saída'}.get(movimento, '')
     if len(cnpj) != 14 or not core._is_valid_cnpj(cnpj): raise AuditoriaErro('Escolha a empresa da auditoria.')
     selected = [f for f in FAMILIAS if f in set(familias or [])]
     if not selected: raise AuditoriaErro('Escolha NF-e, NFC-e ou os dois.')
@@ -63,6 +64,9 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
             k = core._audit_key(r)
             if k in vistos: continue
             vistos.add(k); sat_rows.append(r)
+        if movimento:          # só um lado: as notas do SAT do outro lado saem; as sem sentido no arquivo valem para o lado escolhido (assim os XMLs também são filtrados pelo mesmo lado)
+            sat_rows = [dict(r, operacao=rotulo_mov) for r in sat_rows if core._normalize_audit_direction(r.get('operacao')) in (movimento, '')]
+            if not sat_rows: raise AuditoriaErro(f'O Excel do SAT não tem notas de {rotulo_mov.lower()} ({core.SUPPORTED_FAMILIES[fam]}). Escolha o outro movimento ou envie o arquivo certo.')
         res = core.audit_sat_excel_against_xml(cnpj, sat_rows, data_ini, data_fim, family=fam)
         res['family'] = fam; res['family_label'] = core.SUPPORTED_FAMILIES[fam]; res['source_file'] = 'Excel SAT (enviado pelo site)'
         res['source_files'] = [p for p, f in file_family.items() if f == fam]; res['headers'] = sorted(headers[fam]); results[fam] = res
@@ -71,7 +75,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
     nome = core.db_get_company_name(cnpj) or 'Empresa não identificada'
     try: core._audit_separar_cancelados(combined, cnpj)          # nota cancelada não é "sem correspondência"
     except Exception: pass
-    combined['ai_analysis'] = core.analyze_audit_result(combined, nome, data_ini, data_fim)
+    combined['ai_analysis'] = core.analyze_audit_result(combined, nome, data_ini, data_fim); combined['movimento'] = movimento
     agora = agora or datetime.now(); aid = f"{agora.strftime('%Y%m%d_%H%M%S')}_{cnpj}"
     while (pasta_auditorias() / aid).exists():          # duas auditorias da mesma empresa no mesmo segundo nunca dividem a pasta (a segunda ganha o segundo seguinte)
         agora += timedelta(seconds=1); aid = f"{agora.strftime('%Y%m%d_%H%M%S')}_{cnpj}"
@@ -100,7 +104,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
               'status': ai.get('status', ''), 'titulo': ai.get('title', ''), 'mensagem': ai.get('message', ''), 'conciliados': len(combined.get('matched') or []),
               'sem_xml': len(combined.get('sat_only') or []), 'so_xml': len(combined.get('xml_only') or []), 'canceladas': len(combined.get('cancelled_xml') or []),
               'divergencias': sum(1 for r in combined.get('audit_rows') or [] if r.get('status') == 'Divergência'), 'sat_total': _dec(combined.get('sat_total')),
-              'valor_conciliado': _dec(combined.get('matched_xml_total')), 'pdf': pdf.name, 'faltantes': faltantes, 'busca': None, 'linhas': linhas}
+              'valor_conciliado': _dec(combined.get('matched_xml_total')), 'pdf': pdf.name, 'faltantes': faltantes, 'busca': None, 'movimento': movimento, 'linhas': linhas}
     avisar('Guardando o resultado...')
     _gravar(pasta, resumo)
     return resumo

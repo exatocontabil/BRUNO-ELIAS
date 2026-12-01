@@ -4,6 +4,7 @@
 <form method="post" action="/auditoria" enctype="multipart/form-data" class="card"><h2>Nova auditoria</h2><input type="hidden" name="csrf" value="{{ csrf }}"><div class="linha">
 <div><label>Empresa</label><select name="empresa" required><option value="">Escolha...</option>{% for e in empresas %}<option value="{{ e.cnpj }}" {{ 'selected' if f_empresa==e.cnpj }}>{{ e.nome }} — {{ e.cnpj_fmt }}</option>{% endfor %}</select></div>
 <div><label>De</label><input type="date" name="de" value="{{ ini }}" required></div><div><label>Até</label><input type="date" name="ate" value="{{ fim }}" required></div>
+<div><label>Movimentação</label><select name="movimento"><option value="">Entrada e saída</option><option value="entrada">Só entrada (compras)</option><option value="saida">Só saída (vendas)</option></select></div>
 <div><label>Tipos</label><label style="display:inline;margin-right:12px"><input type="checkbox" name="tipo_nfe" value="1" checked> NF-e</label><label style="display:inline"><input type="checkbox" name="tipo_nfce" value="1"> NFC-e</label></div></div>
 <div class="linha"><div><label>Excel(s) do SAT (.xlsx — um por tipo)</label><input type="file" name="arquivos" accept=".xlsx" multiple required></div><button>Conferir e gerar o PDF</button></div></form>
 <div class="card"><h2>Auditorias feitas</h2><table><tr><th>Quando</th><th>Empresa</th><th>Período</th><th>Resultado</th><th>Sem XML</th><th></th></tr>
