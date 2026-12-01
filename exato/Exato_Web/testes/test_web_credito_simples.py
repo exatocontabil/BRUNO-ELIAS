@@ -62,7 +62,8 @@ aid = est['destino'].rsplit('/', 1)[1]; res = cs.ler(aid)
 assert res['lidas'] == 5 and res['nao_simples'] == 1 and res['contagem'] == {'divergente': 1, 'incompleto': 1, 'correto': 1, 'sem_credito': 1, 'sem_dado': 0}, res          # saída, cancelada e fora do período ficam de fora
 assert res['valores']['divergente'] == '7.00' and res['valores']['correto'] == '7.00'
 pg = c.get('/credito-simples/' + aid).text; assert 'Divergente' in pg and 'Conferir' in pg and 'Crédito correto</span>' not in pg and 'FORNECEDOR SIMPLES LTDA' in pg
-pg = c.get('/credito-simples/' + aid + '?grupo=correto').text; assert 'Crédito correto' in pg
+pg = c.get('/credito-simples/' + aid + '?grupo=correto').text; assert 'Crédito correto' in pg and '/documentos/d2/pdf' in pg and '>7.00%<' in pg
+pg = c.get('/credito-simples/' + aid).text; assert '/documentos/d1/pdf' in pg and 'Abrir PDF' in pg
 r = c.get('/credito-simples/' + aid + '/pdf'); assert r.status_code == 200 and r.content[:4] == b'%PDF'
 r = c.get('/credito-simples/' + aid + '/xlsx'); assert r.status_code == 200 and r.content[:2] == b'PK'
 assert c.get('/credito-simples/20260101-000000-abcd').status_code == 303 and c.get('/credito-simples/..%2Fx/pdf').status_code in (404, 303)
@@ -88,7 +89,7 @@ assert motor.conferir_credito_novas() >= 3          # d1, d8 e d9 (entrada, não
 av = motor.cfg['credito_aviso']['itens']; assert {i['numero'] for i in av} == {'10', '17', '99'} and all(i['empresa'] for i in av), av
 assert motor.conferir_credito_novas() == 0 and len(motor.cfg['credito_aviso']['itens']) == 3          # só as novas: não repete
 pg = c.get('/situacao').text; assert '3 nota(s) nova(s) com crédito do Simples divergente' in pg          # banner no topo de todas as telas
-pg = c.get('/credito-simples').text; assert 'Avisos de notas novas' in pg and 'FORNECEDOR SIMPLES LTDA' in pg and 'nota(s) nova(s) com crédito' not in pg.split('<main')[1].split('Avisos de notas novas')[0]
+pg = c.get('/credito-simples').text; assert 'Avisos de notas novas' in pg and '/documentos/d1/pdf' in pg and 'FORNECEDOR SIMPLES LTDA' in pg and 'nota(s) nova(s) com crédito' not in pg.split('<main')[1].split('Avisos de notas novas')[0]
 r = c.post('/credito-simples/avisos/dispensar', data={'csrf': 'falso'}); assert len(motor.cfg['credito_aviso']['itens']) == 3          # sem CSRF não dispensa
 tk2 = c.cookies.get('exato_csrf'); r = c.post('/credito-simples/avisos/dispensar', data={'csrf': tk2}); assert r.status_code == 303 and not motor.cfg['credito_aviso']['itens']
 assert 'nota(s) nova(s) com crédito' not in c.get('/situacao').text
