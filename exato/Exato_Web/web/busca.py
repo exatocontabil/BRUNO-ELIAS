@@ -118,11 +118,21 @@ class Motor:
         except Exception: return 0
 
     # ------------------------------------------------------------ certificado de cada empresa
+    def contador_definido(self, cnpj):
+        """O contador que a pessoa escolheu para esta empresa (tela Contadores), se ainda existe e não venceu. Senão None (modo automático)."""
+        cid = (self.cfg.get('contador_por_empresa') or {}).get(_d(cnpj))
+        info = self.cofre.info(cid) if cid and str(cid).startswith(ESCRITORIO) else None
+        return cid if info and not info.get('vencido') and info.get('validade', '9999') >= datetime.now().date().isoformat() else None
+
     def certificados_para(self, cnpj):
-        """Quais A1 do cofre tentar, em ordem: o da própria empresa; depois os dos contadores (escritório), começando pelo que já funcionou para esta empresa. Só os que não venceram."""
+        """Quais A1 do cofre usar, em ordem: o da própria empresa; depois o contador DEFINIDO para a empresa (se a pessoa escolheu, só esse). Sem escolha: todos os contadores, começando pelo que já funcionou
+        para a empresa (o Exato testa um por um). Só os que não venceram."""
         d = _d(cnpj); hoje = datetime.now().date().isoformat(); lembrado = (self.cfg.get('cert_escritorio_por_empresa') or {}).get(d)
-        esc = list(self.cofre.ids_escritorio())
-        if lembrado in esc: esc.remove(lembrado); esc.insert(0, lembrado)
+        definido = self.contador_definido(d)
+        if definido: esc = [definido]
+        else:
+            esc = list(self.cofre.ids_escritorio())
+            if lembrado in esc: esc.remove(lembrado); esc.insert(0, lembrado)
         out = []
         for cid in [d] + esc:
             info = self.cofre.info(cid)

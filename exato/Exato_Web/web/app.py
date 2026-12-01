@@ -360,6 +360,43 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         troca = f" Ele renovou o certificado anterior dessa mesma pessoa." if anterior else (f" O escritório agora tem {len(cofre.ids_escritorio())} certificado(s) de contador." if info['id'].startswith('escritorio') else '')
         return RedirectResponse(_msg('/certificados', 'ok', f"Certificado {quem} guardado com segurança.{troca}"), status_code=303)
 
+    # ------------------------------------------------------------ qual contador cuida de cada empresa
+    def _contadores_info():
+        out = []
+        for cid in cofre.ids_escritorio():
+            i = cofre.info(cid) or {}
+            out.append({'id': cid, 'nome': str(i.get('titular') or cid).split(':')[0].title(), 'validade': i.get('validade', ''), 'vencido': bool(i.get('vencido')) or str(i.get('validade', '9999')) < time.strftime('%Y-%m-%d')})
+        return out
+
+    @app.get('/contadores', response_class=HTMLResponse)
+    def contadores_tela(request: Request, ok: str = '', erro: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        cont = _contadores_info(); nomes = {c['id']: c['nome'] for c in cont}; definidos = dict(motor.cfg.get('contador_por_empresa') or {}); lembrados = dict(motor.cfg.get('cert_escritorio_por_empresa') or {})
+        linhas = []
+        for e in empresas_lista():
+            d = e['cnpj']; linhas.append({'cnpj': d, 'cnpj_fmt': e['cnpj_fmt'], 'nome': e['nome'], 'proprio': bool(e.get('certificado')), 'definido': definidos.get(d, '') if definidos.get(d) in nomes else '',
+                                          'lembrado': nomes.get(lembrados.get(d, ''), '')})
+        for c in cont: c['total'] = sum(1 for l in linhas if l['definido'] == c['id'])
+        return pagina(request, 'contadores.html', {'contadores': cont, 'linhas': linhas, 'sem_definir': sum(1 for l in linhas if not l['definido'] and not l['proprio']), 'ok': ok, 'erro': erro, 'tela': 'contadores'}, user=u)
+
+    @app.post('/contadores')
+    async def contadores_salvar(request: Request):
+        return await run_in_threadpool(_contadores_salvar, request, await request.form())
+
+    def _contadores_salvar(request, f):
+        u, r = exigir(request)
+        if r: return r
+        if not csrf_ok(request, str(f.get('csrf') or '')): return RedirectResponse(_msg('/contadores', 'erro', 'A página expirou. Tente de novo.'), status_code=303)
+        validos = set(cofre.ids_escritorio()); novo = {}
+        for k, v in f.items():
+            if not str(k).startswith('c_'): continue
+            d = re.sub(r'\D', '', str(k)[2:])
+            if len(d) == 14 and core._is_valid_cnpj(d) and str(v) in validos: novo[d] = str(v)
+        antes = dict(motor.cfg.get('contador_por_empresa') or {}); motor.cfg['contador_por_empresa'] = novo; motor.salvar_cfg()
+        mudou = sum(1 for d in set(antes) | set(novo) if antes.get(d) != novo.get(d)); log(u, 'CONTADORES_POR_EMPRESA', f'{len(novo)} definidos, {mudou} alterados')
+        return RedirectResponse(_msg('/contadores', 'ok', f'Salvo: {len(novo)} empresa(s) com contador definido' + (f' ({mudou} alterada(s)).' if mudou else '.')), status_code=303)
+
     @app.post('/certificados/remover')
     def certificado_remover(request: Request, empresa: str = Form(''), csrf: str = Form('')):
         u, r = exigir(request)

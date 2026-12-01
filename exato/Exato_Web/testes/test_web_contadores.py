@@ -36,4 +36,25 @@ r = motor.rodada(only=[B], tipos=('nfe',), manual=True); motor.aguardar_pos(); a
 # empresa com certificado próprio: não usa os dos contadores
 tentados.clear(); motor.buscar_xml = lambda c, t, f=None, rec=False: (tentados.append('proprio'), {'ok': True, 'estado': 'x', 'novos': 0, 'duplicados': 0, 'adiado': False, 'results': {}, 'vinculo': False})[1]
 motor.rodada(only=[A], tipos=('nfe',), manual=True); motor.aguardar_pos(); assert tentados == ['proprio']
+# ---- definir qual contador cuida de cada empresa (tela Contadores)
+from fastapi.testclient import TestClient
+from web import config
+core.db_auth_register_user('Admin', 'admin@exemplo.com.br', 'SenhaForte#2026'); config.EXIGIR_2FA = False
+c = TestClient(app, base_url='http://testserver', follow_redirects=False)
+assert c.get('/contadores').status_code == 303          # só logado
+c.get('/login'); tk = c.cookies.get('exato_csrf'); c.post('/login', data={'email': 'admin@exemplo.com.br', 'senha': 'SenhaForte#2026', 'csrf': tk}); tk = c.cookies.get('exato_csrf') or tk
+pg = c.get('/contadores').text; assert 'Contador de cada empresa' in pg and 'Contador Um'.title() in pg and 'Certificado próprio' in pg and 'name="c_' + B in pg and 'name="c_' + A not in pg          # A tem certificado próprio
+assert '/contadores' in c.get('/certificados').text and 'Contadores' in c.get('/situacao').text          # no menu e na tela de certificados
+motor.cfg['cert_escritorio_por_empresa'].pop(B, None)
+r = c.post('/contadores', data={'csrf': 'falso', 'c_' + B: 'escritorio-2'}); assert 'erro=' in r.headers['location'] and not motor.cfg.get('contador_por_empresa')          # sem CSRF não grava
+r = c.post('/contadores', data={'csrf': tk, 'c_' + B: 'escritorio-2', 'c_123': 'escritorio', 'c_' + A: 'escritorio-inexistente'}); assert 'ok=' in r.headers['location']
+assert motor.cfg['contador_por_empresa'] == {B: 'escritorio-2'}          # inválidos são ignorados
+assert motor.certificados_para(B) == ['escritorio-2'] and motor.contador_definido(B) == 'escritorio-2'          # definido: SÓ esse contador
+tentados.clear(); motor.buscar_xml = falso; motor.rodada(only=[B], tipos=('nfe',), manual=True); motor.aguardar_pos()
+assert tentados == ['escritorio-2'], tentados          # a busca não testa os outros
+assert 'selected' in c.get('/contadores').text and 'CONTADORA DOIS'.title() in c.get('/contadores').text
+# contador definido venceu ou foi removido: volta ao automático
+cofre.remover('escritorio-2')
+assert motor.contador_definido(B) is None and motor.certificados_para(B) == ['escritorio', 'escritorio-3']
+r = c.post('/contadores', data={'csrf': tk}); assert not motor.cfg['contador_por_empresa']          # tudo em "Automático"
 print('Exato Web (vários contadores): OK')
