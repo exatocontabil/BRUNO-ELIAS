@@ -1212,13 +1212,15 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return JSONResponse(t, headers={'Cache-Control': 'no-store'})
 
     @app.get('/auditoria/{aid}', response_class=HTMLResponse)
-    def auditoria_resultado(request: Request, aid: str, situacao: str = ''):
+    def auditoria_resultado(request: Request, aid: str, situacao: str = '', mov: str = ''):
         u, r = exigir(request)
         if r: return r
         res = aud.ler(aid)
         if not res: return PlainTextResponse('Auditoria não encontrada.', status_code=404)
-        linhas = [l for l in res['linhas'] if not situacao or l['situacao'] == situacao]
-        return pagina(request, 'auditoria_resultado.html', {'a': res, 'rodando': bool(motor.estado['rodando']), 'linhas': linhas[:600], 'total_linhas': len(linhas), 'f_situacao': situacao, 'cnpj_fmt': core._format_cnpj(res['cnpj']), 'tela': 'auditoria'}, user=u)
+        mov = mov if mov in ('Entrada', 'Saída') else ''
+        linhas = [l for l in res['linhas'] if (not situacao or l['situacao'] == situacao) and (not mov or l.get('mov') == mov)]
+        por_mov = {m: sum(1 for l in res['linhas'] if l.get('mov') == m) for m in ('Entrada', 'Saída')}          # auditorias antigas não têm o movimento: o filtro só aparece quando há
+        return pagina(request, 'auditoria_resultado.html', {'a': res, 'rodando': bool(motor.estado['rodando']), 'linhas': linhas[:600], 'total_linhas': len(linhas), 'f_situacao': situacao, 'f_mov': mov, 'por_mov': por_mov, 'cnpj_fmt': core._format_cnpj(res['cnpj']), 'tela': 'auditoria'}, user=u)
 
     @app.get('/auditoria/{aid}/pdf')
     def auditoria_pdf(request: Request, aid: str):

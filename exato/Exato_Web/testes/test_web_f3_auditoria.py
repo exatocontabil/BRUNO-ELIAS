@@ -63,6 +63,8 @@ assert est['pronto'] and est['destino'].startswith('/auditoria/2') and not est['
 aid = est['destino'].rsplit('/', 1)[1]
 pg = c.get('/auditoria/' + aid).text; assert 'Baixar o PDF do comparativo' in pg and 'Sem correspondência' in pg and 'PADARIA TESTE' in pg
 pg = c.get('/auditoria/' + aid + '?situacao=Conforme').text; assert 'Sem correspondência</span>' not in pg
+pg = c.get('/auditoria/' + aid).text; assert 'Movimentação' in pg and 'Saída (' in pg and '<th>Mov.</th>' in pg          # escolher entrada ou saída
+assert 'PADARIA TESTE' in c.get('/auditoria/' + aid + '?mov=Saída').text and 'Nada para este filtro' in c.get('/auditoria/' + aid + '?mov=Entrada').text and 'PADARIA TESTE' in c.get('/auditoria/' + aid + '?mov=lixo').text
 r = c.get('/auditoria/' + aid + '/pdf'); assert r.status_code == 200 and r.content[:4] == b'%PDF' and 'application/pdf' in r.headers['content-type']
 assert c.get('/auditoria/2026010199999999').status_code == 404 and c.get('/auditoria/..%2f..%2fetc/pdf').status_code in (404, 405)
 assert not list(Path(config.DADOS).glob('exato_aud_*'))          # sem sobras de arquivos temporários
