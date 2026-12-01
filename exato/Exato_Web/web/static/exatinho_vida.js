@@ -45,7 +45,7 @@
       rodavaAntes=rodando;
     }).catch(function(){});
   }
-  setInterval(verBusca,12000);verBusca();
+  setInterval(verBusca,30000);verBusca();
 
   // ---------- passear (opcional): anda pelo rodapé da tela; ao abrir o painel volta para o canto
   var passeando=false,tPasseio=null,btn=null;

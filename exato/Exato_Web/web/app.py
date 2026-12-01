@@ -2,7 +2,7 @@
 import re, secrets, sqlite3, time
 from pathlib import Path
 
-from fastapi import FastAPI, Form, Request, UploadFile, File
+from fastapi import Body, FastAPI, Form, Request, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, PlainTextResponse, FileResponse
 from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
@@ -76,9 +76,17 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             except Exception: return False
         return not m['concluido']
 
+    _av = {'t': 0.0, 'v': 0}
+
+    def _asset_v():
+        """Versão dos arquivos fixos (data do mais novo). Calculada no máximo a cada 30 s, e não a cada clique."""
+        if time.time() - _av['t'] > 30:
+            _av['v'] = int(max((f.stat().st_mtime for f in (AQUI / 'static').iterdir() if f.is_file()), default=0)); _av['t'] = time.time()
+        return _av['v']
+
     def pagina(request, nome, ctx=None, status=200, user=None):
         c = dict(ctx or {}); tk = csrf_do_pedido(request)
-        c.update({'request': request, 'csrf': tk, 'usuario': user, 'atu_nova': ((motor.cfg.get('atualizacao') or {}).get('nova', '') if (user or {}).get('role') == 'admin' else ''), 'pp_pendente': _pp_pendente(user), **_disco_ctx(user), 'credito_aviso_n': len((motor.cfg.get('credito_aviso') or {}).get('itens') or []), 'rotulos': ROTULOS_TIPO, 'asset_v': int(max((f.stat().st_mtime for f in (AQUI / 'static').iterdir() if f.is_file()), default=0))})
+        c.update({'request': request, 'csrf': tk, 'usuario': user, 'atu_nova': ((motor.cfg.get('atualizacao') or {}).get('nova', '') if (user or {}).get('role') == 'admin' else ''), 'pp_pendente': _pp_pendente(user), **_disco_ctx(user), 'credito_aviso_n': len((motor.cfg.get('credito_aviso') or {}).get('itens') or []), 'rotulos': ROTULOS_TIPO, 'asset_v': _asset_v()})
         resp = tpl.TemplateResponse(request, nome, c, status_code=status)
         if 'exato_csrf' not in request.cookies: cookie(resp, 'exato_csrf', tk, 86400 * 30, http_only=False)
         resp.headers['Cache-Control'] = 'no-cache, private' if nome == 'login.html' else 'no-store'          # tela de entrada: sem "no-store", para o navegador oferecer guardar a senha
@@ -109,11 +117,12 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     @app.middleware('http')
     async def cabecalhos(request: Request, call_next):
         t0 = time.perf_counter(); resp = await call_next(request); dur = time.perf_counter() - t0
-        if dur > 3.0 and not request.url.path.startswith('/static/'): _registrar_lenta(request, dur)          # tela que demora mais de 3 s: fica anotado para o suporte achar o motivo
+        if dur > 1.5 and not request.url.path.startswith('/static/'): _registrar_lenta(request, dur)          # tela que demora mais de 3 s: fica anotado para o suporte achar o motivo
         resp.headers.update({'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
                              'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-ancestors 'none'; form-action 'self'"})
         if config.HTTPS: resp.headers['Strict-Transport-Security'] = 'max-age=31536000'
-        if request.url.path.startswith('/static/'): resp.headers['Cache-Control'] = 'no-cache'          # o navegador confere se o arquivo mudou (depois de uma atualização do site, nada de visual antigo)
+        if request.url.path.startswith('/static/'):          # arquivos fixos: com ?v=<versão> o navegador guarda por um ano (a versão muda a cada atualização do site) e NÃO pergunta de novo a cada clique; sem versão (imagens), 6 horas
+            resp.headers['Cache-Control'] = 'public, max-age=31536000, immutable' if request.query_params.get('v') else 'public, max-age=21600'
         return resp
 
     def sessao_completa(resp, u, horas=None):
@@ -325,11 +334,11 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return pagina(request, 'certificados.html', {'empresas': emp, 'certs': certs, 'ok': ok, 'erro': erro, 'tela': 'certificados'}, user=u)
 
     @app.post('/certificados')
-    async def certificado_enviar(request: Request, empresa: str = Form(''), senha: str = Form(''), csrf: str = Form(''), arquivo: UploadFile = File(None)):
+    def certificado_enviar(request: Request, empresa: str = Form(''), senha: str = Form(''), csrf: str = Form(''), arquivo: UploadFile = File(None)):
         u, r = exigir(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/certificados?erro=A+página+expirou.', status_code=303)
-        dados = await arquivo.read(5 * 1024 * 1024 + 1) if arquivo else b''
+        dados = arquivo.file.read(5 * 1024 * 1024 + 1) if arquivo else b''
         if not dados or len(dados) > 5 * 1024 * 1024: return RedirectResponse('/certificados?erro=Escolha+o+arquivo+do+certificado+A1+(.pfx+ou+.p12).', status_code=303)
         from urllib.parse import quote
         automatico = not (empresa or '').strip()
@@ -469,49 +478,45 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     def csrf_cabecalho(request): return csrf_ok(request, request.headers.get('x-csrf', ''))
 
     @app.get('/exatinho/resumo')
-    async def exatinho_resumo(request: Request):
+    def exatinho_resumo(request: Request):
         u, r = exigir(request)
         if r: return Response('{}', status_code=401, media_type='application/json')
         import json
-        resp = await run_in_threadpool(lambda: exa.resposta_resumo(exa_dados(), u.get('name', '')))
+        resp = exa.resposta_resumo(exa_dados(), u.get('name', ''))
         itens = [i for i in resp.get('lines', [])]
         resp['badge'] = sum(1 for l in itens if l.startswith('⚠')) + sum(1 for l in itens if not l.startswith('⚠') and 'em dia' not in l)
         resp['sugestoes'] = exa.sugestoes_iniciais()
         return Response(json.dumps(resp, ensure_ascii=False), media_type='application/json', headers={'Cache-Control': 'no-store'})
 
     @app.post('/exatinho/perguntar')
-    async def exatinho_perguntar(request: Request):
+    def exatinho_perguntar(request: Request, corpo: dict = Body(default=None)):
         u, r = exigir(request)
         if r: return Response('{}', status_code=401, media_type='application/json')
         import json
         if not csrf_cabecalho(request): return Response(json.dumps({'erro': 'A página expirou. Recarregue.'}), status_code=403, media_type='application/json')
-        try: corpo = await request.json()
-        except Exception: corpo = {}
         q = str((corpo or {}).get('q') or '').strip()[:400]; ctx = (corpo or {}).get('ctx') if isinstance((corpo or {}).get('ctx'), dict) else {}
         ctx = {k: ctx[k] for k in ('company', 'topic', 'period') if k in ctx and isinstance(ctx[k], (str, list)) and len(str(ctx[k])) < 200}
-        resp = await run_in_threadpool(lambda: exa.responder(q, exa_dados(), u.get('name', ''), ctx))
+        resp = exa.responder(q, exa_dados(), u.get('name', ''), ctx)
         try: resp['id'] = exalog.registrar(u.get('email', ''), q, resp.get('topic', ''), 'desconhecido' if resp.get('desconhecida') else 'ok')
         except Exception: resp['id'] = 0
         return Response(json.dumps(resp, ensure_ascii=False, default=str), media_type='application/json', headers={'Cache-Control': 'no-store'})
 
     @app.post('/exatinho/feedback')
-    async def exatinho_feedback(request: Request):
+    def exatinho_feedback(request: Request, corpo: dict = Body(default=None)):
         u, r = exigir(request)
         if r: return Response('{}', status_code=401, media_type='application/json')
         if not csrf_cabecalho(request): return Response('{}', status_code=403, media_type='application/json')
-        try: corpo = await request.json(); exalog.feedback(int(corpo.get('id') or 0), bool(corpo.get('util')))
+        try: exalog.feedback(int((corpo or {}).get('id') or 0), bool((corpo or {}).get('util')))
         except Exception: pass
         return Response('{"ok": true}', media_type='application/json')
 
     @app.post('/exatinho/acao')
-    async def exatinho_acao(request: Request):
+    def exatinho_acao(request: Request, corpo: dict = Body(default=None)):
         """Executa uma ação que a pessoa CONFIRMOU no chat (só buscas; nunca apaga nada)."""
         u, r = exigir(request)
         if r: return Response('{}', status_code=401, media_type='application/json')
         import json
         if not csrf_cabecalho(request): return Response(json.dumps({'ok': False, 'msg': 'A página expirou. Recarregue.'}), status_code=403, media_type='application/json')
-        try: corpo = await request.json()
-        except Exception: corpo = {}
         a = (corpo or {}).get('acao') or {}; kind = str(a.get('kind') or ''); msg = ''; ok = False
         if kind == 'buscar':
             d = re.sub(r'\D', '', str(a.get('cnpj') or '')); tipos = tuple(t for t in (a.get('tipos') or list(ROTULOS_TIPO)) if t in ROTULOS_TIPO) or tuple(ROTULOS_TIPO)
@@ -520,7 +525,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             elif agendador.disparar(only=[d], manual=True, tipos=tipos): ok = True; msg = 'Busca iniciada.'; log(u, 'BUSCA_EXATINHO', d)
             else: msg = 'Já existe uma busca em andamento. Espere terminar.'
         elif kind in ('buscar_pendentes', 'buscar_todas'):
-            only = None if kind == 'buscar_todas' else await run_in_threadpool(pendentes)
+            only = None if kind == 'buscar_todas' else pendentes()
             if only is not None and not only: msg = 'Não há empresas pendentes de busca.'
             elif agendador.disparar(only=only, manual=True): ok = True; msg = 'Busca iniciada.'; log(u, 'BUSCA_EXATINHO', kind)
             else: msg = 'Já existe uma busca em andamento. Espere terminar.'
@@ -700,12 +705,12 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return pagina(request, 'comecar.html', _ctx_comecar(passo, ok, erro), user=u)
 
     @app.post('/comecar/certificado', response_class=HTMLResponse)
-    async def comecar_certificado(request: Request, tipo: str = Form('empresa'), cnpj: str = Form(''), senha: str = Form(''), csrf: str = Form(''), arquivo: UploadFile = File(None)):
+    def comecar_certificado(request: Request, tipo: str = Form('empresa'), cnpj: str = Form(''), senha: str = Form(''), csrf: str = Form(''), arquivo: UploadFile = File(None)):
         u, r = _so_admin(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/comecar', status_code=303)
         def volta(msg): return pagina(request, 'comecar.html', _ctx_comecar('certificado', erro=msg), status=400, user=u)
-        dados = await arquivo.read(5 * 1024 * 1024 + 1) if arquivo else b''
+        dados = arquivo.file.read(5 * 1024 * 1024 + 1) if arquivo else b''
         if not dados or len(dados) > 5 * 1024 * 1024: return volta('Escolha o arquivo do certificado A1 (termina em .pfx ou .p12).')
         try: info = ler_pfx(dados, senha)
         except CofreErro as e: return volta(str(e))
@@ -938,9 +943,11 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
 
     @app.post('/exportar')
     async def exportar_pedir(request: Request):
+        return await run_in_threadpool(_exportar_pedir, request, await request.form())          # ler o formulário é rápido; o resto roda fora do laço principal
+
+    def _exportar_pedir(request, f):
         u, r = exigir(request)
         if r: return r
-        f = await request.form()
         if not csrf_ok(request, str(f.get('csrf') or '')): return RedirectResponse('/exportar', status_code=303)
         tipos = [t for t in f.getlist('tipo') if t in ROTULOS_TIPO] or None
         try: j = exp.pedir(str(f.get('empresa') or ''), str(f.get('de') or ''), str(f.get('ate') or ''), tipos, str(f.get('mov') or ''), str(f.get('formato') or 'organizado'), str(f.get('desde') or ''), u.get('email', ''))
@@ -1021,9 +1028,12 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
 
     @app.post('/buscar/manual')
     async def buscar_manual(request: Request):
+        return await run_in_threadpool(_buscar_manual, request, await request.form())
+
+    def _buscar_manual(request, f):
         u, r = exigir(request)
         if r: return r
-        f = await request.form(); csrf = str(f.get('csrf') or '')
+        csrf = str(f.get('csrf') or '')
         if not csrf_ok(request, csrf): return RedirectResponse('/buscar', status_code=303)
         d = re.sub(r'\D', '', str(f.get('empresa') or ''))
         if len(d) != 14 or not core._is_valid_cnpj(d): return RedirectResponse(_msg('/buscar', 'erro', 'Escolha a empresa.'), status_code=303)
@@ -1144,7 +1154,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return pagina(request, 'auditoria.html', {'empresas': empresas_lista(), 'hist': aud.historico(60, empresa), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'auditoria'}, user=u)
 
     @app.post('/auditoria')
-    async def auditoria_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''),
+    def auditoria_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''),
                                csrf: str = Form(''), arquivos: list[UploadFile] = File(default=[])):
         u, r = exigir(request)
         if r: return r
@@ -1157,7 +1167,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             caminhos = []
             for i, a in enumerate(arqs, 1):
                 if not str(a.filename).lower().endswith('.xlsx'): return RedirectResponse(_msg('/auditoria', 'erro', f'"{a.filename}" não é um Excel (.xlsx) do SAT.'), status_code=303)
-                dados = await a.read(aud.MAX_ARQUIVO + 1)
+                dados = a.file.read(aud.MAX_ARQUIVO + 1)
                 if len(dados) > aud.MAX_ARQUIVO: return RedirectResponse(_msg('/auditoria', 'erro', f'"{a.filename}" é grande demais.'), status_code=303)
                 p = tmp / f'sat_{i}.xlsx'; p.write_bytes(dados); caminhos.append(p)
             fams = [f for f, v in (('nfe', tipo_nfe), ('nfce', tipo_nfce)) if v]; email = u.get('email', '')
@@ -1291,12 +1301,12 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
 
     # ------------------------------------------------------------ conferência e relatório mensal de NFS-e
     @app.get('/nfse', response_class=HTMLResponse)
-    async def nfse_tela(request: Request, empresa: str = '', de: str = '', ate: str = '', erro: str = ''):
+    def nfse_tela(request: Request, empresa: str = '', de: str = '', ate: str = '', erro: str = ''):
         u, r = exigir(request)
         if r: return r
         d = re.sub(r'\D', '', empresa); conf = None
         if len(d) == 14 and re.fullmatch(r'(\d{4}-\d{2}-\d{2})?', de) and re.fullmatch(r'(\d{4}-\d{2}-\d{2})?', ate):
-            conf = await run_in_threadpool(nfc.conferir, d, de, ate)
+            conf = nfc.conferir(d, de, ate)
         return pagina(request, 'nfse.html', {'empresas': empresas_lista(), 'sel': d, 'de': de, 'ate': ate, 'c': conf, 'erro': erro, 'tela': 'nfse'}, user=u)
 
     @app.post('/nfse/relatorio')
@@ -1339,11 +1349,15 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return FileResponse(str(p), media_type='application/pdf', filename=nome)
 
     # ------------------------------------------------------------ fechamento do mês e ZIPs da Domínio
+    _cache_fech = {}
+
     @app.get('/fechamento', response_class=HTMLResponse)
     def fechamento_tela(request: Request, ok: str = ''):
         u, r = exigir(request)
         if r: return r
-        linhas = motor.fechamento_linhas()[:400]
+        chave = (core.db_data_version(), str(motor.estado_fech.get('ultimo')), bool(motor.estado_fech['fechando']), int(time.time() // 20))          # a tela de 100 mil notas leva meio segundo para montar: guarda por 20 s enquanto nada mudou
+        if _cache_fech.get('chave') != chave: _cache_fech.update(chave=chave, linhas=motor.fechamento_linhas()[:400])
+        linhas = [dict(l) for l in _cache_fech['linhas']]
         try: credito = cs.mensal_para([(l['cnpj'], l['mes']) for l in linhas])          # aviso do crédito do Simples: o que já foi conferido aparece; o resto é conferido em segundo plano
         except Exception: credito = {}
         for l in linhas: l['credito'] = credito.get((l['cnpj'], l['mes']), 'x') if credito else 'x'          # 'x' = sem informação (falha ao ler)
@@ -1422,7 +1436,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return RedirectResponse(_msg('/boxe', 'ok', 'Box-e ligado: as NFS-e novas seguem sozinhas.' if c['ativo'] else 'Box-e desligado.'), status_code=303)
 
     @app.post('/boxe/testar')
-    async def boxe_testar(request: Request, csrf: str = Form(''), enviar: str = Form('')):
+    def boxe_testar(request: Request, csrf: str = Form(''), enviar: str = Form('')):
         u, r = exigir(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/boxe', status_code=303)
@@ -1459,7 +1473,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return RedirectResponse(_msg('/boxe', 'ok', ('Resumo diário ligado.' if ligar else 'Resumo diário desligado.') + aviso), status_code=303)
 
     @app.post('/resumo/enviar')
-    async def resumo_enviar(request: Request, csrf: str = Form('')):
+    def resumo_enviar(request: Request, csrf: str = Form('')):
         u, r = exigir(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/boxe', status_code=303)
@@ -1484,7 +1498,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return pagina(request, 'manifestacao.html', {'linhas': linhas, 'hist': motor.manifestador.historico(60), 'homolog': bool(cfgm.get('homologacao')), 'ok': ok, 'erro': erro, 'limite': manif.LIMITE_PADRAO, 'tela': 'manifestacao'}, user=u)
 
     @app.post('/manifestacao/agora')
-    async def manifestacao_agora(request: Request, empresa: str = Form(''), confirmo: str = Form(''), csrf: str = Form('')):
+    def manifestacao_agora(request: Request, empresa: str = Form(''), confirmo: str = Form(''), csrf: str = Form('')):
         u, r = exigir(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse(_msg('/manifestacao', 'erro', 'A página expirou.'), status_code=303)

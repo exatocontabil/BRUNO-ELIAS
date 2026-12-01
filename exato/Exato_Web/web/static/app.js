@@ -19,12 +19,12 @@
   // aviso "buscando" no topo (só quando logado)
   var chip=d.getElementById('chip-busca');
   if(chip){
-    function ver(){fetch('/busca/estado',{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(e){
+    function ver(){if(d.hidden)return;fetch('/busca/estado',{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null}).then(function(e){
       if(!e)return;var t=chip.querySelector('.txt');
       if(e.rodando){chip.className='chip busy';t.textContent='Buscando'+(e.empresa?': '+e.empresa:'')+(e.total?' ('+e.indice+'/'+e.total+')':'');}
       else if(e.auto){chip.className='chip on';t.textContent='Busca automática ligada';}
       else{chip.className='chip';t.textContent='Busca automática desligada';}
     }).catch(function(){});}
-    ver();setInterval(ver,6000);
+    ver();setInterval(ver,8000);d.addEventListener('visibilitychange',function(){if(!d.hidden)ver();});
   }
 })();

@@ -1,6 +1,6 @@
 {% from "_ui.html" import ic, iniciais %}<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block titulo %}Exato Central Fiscal{% endblock %}</title><meta name="color-scheme" content="light dark"><link rel="icon" href="/static/logo.png"><script src="/static/tema.js?v={{ asset_v }}"></script><link rel="stylesheet" href="/static/estilo.css?v={{ asset_v }}">{% if usuario %}<link rel="stylesheet" href="/static/exatinho.css?v={{ asset_v }}">{% endif %}</head>
-<body>{% if usuario %}<div class="layout"><input type="checkbox" id="navchk" aria-hidden="true"><nav class="menu"><div class="logo"><img src="/static/logo.png" alt=""><div><b>exato</b><small>Central Fiscal</small></div></div>
+<title>{% block titulo %}Exato Central Fiscal{% endblock %}</title><meta name="color-scheme" content="light dark"><link rel="icon" href="/static/logo.png?v={{ asset_v }}"><script src="/static/tema.js?v={{ asset_v }}"></script><link rel="stylesheet" href="/static/estilo.css?v={{ asset_v }}">{% if usuario %}<link rel="stylesheet" href="/static/exatinho.css?v={{ asset_v }}">{% endif %}</head>
+<body>{% if usuario %}<div class="layout"><input type="checkbox" id="navchk" aria-hidden="true"><nav class="menu"><div class="logo"><img src="/static/logo.png?v={{ asset_v }}" alt=""><div><b>exato</b><small>Central Fiscal</small></div></div>
 <div class="grupo">Visão geral</div>
 <a href="/situacao" class="{{ 'ativo' if tela=='situacao' }}">{{ ic('activity') }}Situação da busca</a>
 <a href="/buscar" class="{{ 'ativo' if tela=='buscar' }}">{{ ic('download') }}Buscar notas</a>

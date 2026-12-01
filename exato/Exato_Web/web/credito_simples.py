@@ -9,7 +9,8 @@ Aqui o Exato lê o XML de cada compra do período e separa:
   sem_credito o código não permite e a nota também não fala em crédito: nada a fazer;
   sem_dado    não dá para saber (nunca é tratado como "sem crédito").
 Só lê o banco; nunca altera nota. A decisão fiscal continua sendo da pessoa."""
-import json, re, secrets, sqlite3, unicodedata
+import json, re, secrets, sqlite3, threading, unicodedata
+import time as _time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from decimal import Decimal
@@ -112,7 +113,7 @@ def conferir(cnpj, de='', ate='', progresso=None):
     (pasta() / (res['id'] + '.json')).write_text(json.dumps(res, ensure_ascii=False), encoding='utf-8'); _limpar_antigas(); return res
 
 
-def _ler(cnpj, de='', ate='', progresso=None):
+def _ler(cnpj, de='', ate='', progresso=None, pausa=0):
     """Faz a leitura e devolve o resultado SEM gravar (o fechamento do mês só guarda os números)."""
     core = nucleo.core(); d = re.sub(r'\D', '', cnpj or ''); avisar = progresso or (lambda t: None)
     nome = ''
@@ -138,6 +139,7 @@ def _ler(cnpj, de='', ate='', progresso=None):
                                'valor_nota': str(a['valor_nota'] if a['valor_nota'] is not None else (valor or '')), 'csosn': a['csosn'], 'grupo': g, 'credito': str(a['valor']) if a['valor'] else '',
                                'aliquota': str(a['aliquota']) if a['aliquota'] else '', 'chave': chave or ''})
             avisar(f'Lendo as compras... {lidas} nota(s) conferidas')
+            if pausa: _time.sleep(pausa)          # conferência em segundo plano: dá a vez para quem está usando o site
     finally: con.close()
     linhas.sort(key=lambda r: (GRUPOS.index(r['grupo']), r['data'], r['numero']))
     aid = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(2)
@@ -188,8 +190,6 @@ def gravar_xlsx(res, caminho):
 
 
 # ---------------------------------------------------------------------------------------------- aviso no Fechamento do mês
-import threading, time as _time
-
 _trava_mensal = threading.Lock(); _calculando = {'ativo': False}
 
 
@@ -215,7 +215,7 @@ def _calcular_mensal(pares):
                 con = sqlite3.connect(str(core.DB_PATH), timeout=30)
                 try: sig = _assinatura(con, cnpj, mes)
                 finally: con.close()
-                res = _ler(cnpj, mes + '-01', mes + '-31')
+                res = _ler(cnpj, mes + '-01', mes + '-31', pausa=0.25)
                 with _trava_mensal:
                     m = _carregar_mensal(); m[f'{cnpj}|{mes}'] = {'sig': sig, 'lidas': res['lidas'], 'contagem': res['contagem'], 'valores': res['valores'], 'em': res['em']}
                     _arquivo_mensal().write_text(json.dumps(m, ensure_ascii=False), encoding='utf-8')
