@@ -68,6 +68,14 @@ r = c.get('/credito-simples/' + aid + '/pdf'); assert r.status_code == 200 and r
 r = c.get('/credito-simples/' + aid + '/xlsx'); assert r.status_code == 200 and r.content[:2] == b'PK'
 assert c.get('/credito-simples/20260101-000000-abcd').status_code == 303 and c.get('/credito-simples/..%2Fx/pdf').status_code in (404, 303)
 assert 'Crédito do Simples' in c.get('/situacao').text                                                                          # no menu
+# --- texto pronto para o fornecedor
+pg = c.get('/credito-simples/' + aid).text; assert f'/credito-simples/{aid}/fornecedor?cnpj=99888777000166' in pg and 'Baixar os textos para os fornecedores' in pg
+r = c.get(f'/credito-simples/{aid}/fornecedor?cnpj=99888777000166'); assert r.status_code == 200 and 'Copiar o texto' in r.text and '/static/copiar.js' in r.text
+for trecho in ('Regularização de notas fiscais emitidas para ' + res['empresa'], 'FORNECEDOR SIMPLES LTDA', 'NF-e nº 10', 'não permite o crédito', 'NF-e nº 12', 'não traz o valor ou a alíquota', 'não aproveitaremos o crédito', 'Atenciosamente,\nAdmin'):
+    assert trecho in cs.texto_fornecedor(res, '99888777000166', 'Admin').replace('&#39;', "'"), trecho
+assert 'NF-e nº 11' not in cs.texto_fornecedor(res, '99888777000166')          # nota correta não entra no pedido
+assert cs.texto_fornecedor(res, '00000000000000') == '' and c.get(f'/credito-simples/{aid}/fornecedor?cnpj=1').status_code == 303
+r = c.get(f'/credito-simples/{aid}/textos.txt'); assert r.status_code == 200 and 'text/plain' in r.headers['content-type'] and 'attachment' in r.headers['content-disposition'] and b'NF-e n\xc2\xba 10' in r.content
 # --- aviso no Fechamento do mês
 pg = c.get('/fechamento'); assert pg.status_code == 200 and 'Crédito do Simples' in pg.text
 for _ in range(100):

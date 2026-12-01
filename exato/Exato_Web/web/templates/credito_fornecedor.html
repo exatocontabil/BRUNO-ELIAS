@@ -1,0 +1,5 @@
+{% extends "base.html" %}{% block titulo %}Texto para o fornecedor — Exato{% endblock %}
+{% block corpo %}<h1>Texto para o fornecedor</h1><p class="sub">{{ forn.nome }} • {{ forn.divergentes|length + forn.incompletas|length }} nota(s) para corrigir. Copie o texto e mande por e-mail ou WhatsApp. Pode editar antes de enviar.</p>
+<div class="card"><textarea id="texto-fornecedor" rows="22" style="width:100%;font-family:inherit">{{ texto }}</textarea>
+<div class="linha" style="margin-top:10px"><button type="button" id="copiar" data-alvo="texto-fornecedor">Copiar o texto</button><a class="botao" style="background:var(--surface);color:var(--tx);border:1px solid var(--line)" href="/credito-simples/{{ a.id }}">Voltar à conferência</a><small class="mu" id="copiado" hidden>Texto copiado.</small></div></div>
+<script src="/static/copiar.js?v={{ asset_v }}"></script>{% endblock %}

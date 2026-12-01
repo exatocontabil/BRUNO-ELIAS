@@ -1090,6 +1090,24 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         linhas = [x for x in res['linhas'] if (x['grupo'] == grupo if grupo else x['grupo'] in ('divergente', 'incompleto'))]
         return pagina(request, 'credito_simples_resultado.html', {'a': res, 'linhas': linhas[:500], 'total_linhas': len(linhas), 'grupo': grupo, 'rotulo': cs.ROTULO, 'motivo': cs.MOTIVO, 'cnpj_fmt': core._format_cnpj(res['cnpj']), 'tela': 'credito'}, user=u)
 
+    @app.get('/credito-simples/{aid}/fornecedor', response_class=HTMLResponse)
+    def credito_fornecedor(request: Request, aid: str, cnpj: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        res = cs.ler(aid); d = re.sub(r'\D', '', cnpj)
+        texto = cs.texto_fornecedor(res, d, u.get('name', '')) if res else ''
+        if not texto: return RedirectResponse(_msg('/credito-simples', 'erro', 'Não há nota para corrigir desse fornecedor.'), status_code=303)
+        return pagina(request, 'credito_fornecedor.html', {'a': res, 'texto': texto, 'forn': cs.fornecedores_a_corrigir(res)[d], 'tela': 'credito'}, user=u)
+
+    @app.get('/credito-simples/{aid}/textos.txt')
+    def credito_textos(request: Request, aid: str):
+        u, r = exigir(request)
+        if r: return r
+        res = cs.ler(aid); texto = cs.todos_os_textos(res, u.get('name', '')) if res else ''
+        if not texto: return PlainTextResponse('Não há nota para corrigir.', status_code=404)
+        log(u, 'CREDITO_SIMPLES_TEXTOS', aid)
+        return Response(texto.encode('utf-8'), media_type='text/plain; charset=utf-8', headers={'Content-Disposition': f'attachment; filename="Textos_para_fornecedores_{res["cnpj"]}_{res["de"]}_{res["ate"]}.txt"'})
+
     @app.get('/credito-simples/{aid}/pdf')
     def credito_pdf(request: Request, aid: str):
         u, r = exigir(request)

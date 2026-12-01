@@ -446,3 +446,4 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 - Ideia ainda não feita: incluir o aviso no resumo diário por e-mail (o resumo é do núcleo do Central Fiscal).
 - Crédito do Simples: coluna Nota (Abrir PDF • XML) na lista e nos avisos; alíquota com 2 casas.
 - Regra do crédito do Simples CONFIRMADA pelo usuário (2026-12-01): "XML que manda". Crédito correto = código 101/201 (ou 900 com valor) + valor e alíquota do crédito nos campos do XML; o texto das informações complementares só serve para apontar DIVERGENTE (texto diz que permite, código não permite). Não alterar sem pedido.
+- Crédito do Simples: texto pronto para o fornecedor (uma mensagem por fornecedor, divergentes + incompletas, dados só do XML; copiar na tela ou baixar todos em .txt). Não afirma regra de correção (CC-e não corrige imposto): pede regularização 'conforme a regra fiscal aplicável'.

@@ -257,3 +257,61 @@ def novas_divergentes(desde, limite=5000):
         itens.append({'id': str(doc_id), 'cnpj': cnpj, 'empresa': nomes.get(cnpj) or cnpj, 'mes': str((a['data'] or emitida or ''))[:7], 'numero': a['numero'] or str(numero or ''), 'fornecedor': a['fornecedor'],
                       'credito': str(a['valor']) if a['valor'] else '', 'em': datetime.now().isoformat(timespec='seconds')})
     return itens, ultimo
+
+
+# ---------------------------------------------------------------------------------------------- texto pronto para o fornecedor
+def _br(data):
+    d = str(data or '')[:10]
+    return f'{d[8:10]}/{d[5:7]}/{d[:4]}' if re.fullmatch(r'\d{4}-\d{2}-\d{2}', d) else d
+
+
+def _real(v):
+    try: return 'R$ ' + f'{Decimal(str(v)):,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
+    except Exception: return str(v or '')
+
+
+def fornecedores_a_corrigir(res):
+    """{cnpj do fornecedor: {'nome', 'divergentes': [linhas], 'incompletas': [linhas]}} só dos fornecedores com nota para corrigir."""
+    out = {}
+    for r in res.get('linhas', []):
+        if r['grupo'] not in ('divergente', 'incompleto'): continue
+        f = out.setdefault(r['fornecedor_cnpj'], {'nome': r['fornecedor'], 'divergentes': [], 'incompletas': []})
+        f['divergentes' if r['grupo'] == 'divergente' else 'incompletas'].append(r)
+    return out
+
+
+def _lista(linhas):
+    out = []
+    for r in sorted(linhas, key=lambda x: (x['data'], x['numero'])):
+        item = f"  - NF-e nº {r['numero']}, de {_br(r['data'])}, valor da nota {_real(r['valor_nota'])}"
+        if r.get('credito'): item += f", crédito citado {_real(r['credito'])}"
+        if r.get('csosn'): item += f", código do ICMS na nota: {r['csosn']}"
+        out.append(item + (f"\n    Chave de acesso: {r['chave']}" if r.get('chave') else ''))
+    return '\n'.join(out)
+
+
+def texto_fornecedor(res, cnpj_fornecedor, assinatura=''):
+    """Mensagem pronta (e-mail ou WhatsApp) pedindo ao fornecedor a regularização das notas. Sem dado inventado: tudo vem do XML. Devolve '' se não há nota para corrigir."""
+    f = fornecedores_a_corrigir(res).get(cnpj_fornecedor)
+    if not f: return ''
+    emp = f"{res['empresa']} (CNPJ {_cnpj(res['cnpj'])})"
+    t = [f"Assunto: Regularização de notas fiscais emitidas para {res['empresa']}", '', f"Prezados, {f['nome'] or 'fornecedor'}:", '',
+         f"Ao conferir as notas fiscais de compra que vocês emitiram para {emp}, encontramos informações que impedem o aproveitamento do crédito de ICMS do Simples Nacional."]
+    if f['divergentes']:
+        t += ['', 'Nas notas abaixo, as informações complementares dizem que a nota permite o aproveitamento do crédito de ICMS, mas o código do ICMS informado na nota não permite o crédito:', _lista(f['divergentes'])]
+    if f['incompletas']:
+        t += ['', 'Nas notas abaixo, o código do ICMS permite o crédito, mas a nota não traz o valor ou a alíquota do crédito:', _lista(f['incompletas'])]
+    t += ['', 'Pedimos que confiram essas notas e, se o crédito for devido, nos enviem a regularização conforme a regra fiscal aplicável. Se a nota não der direito ao crédito, pedimos que nos confirmem por escrito.',
+          'Enquanto isso não for resolvido, não aproveitaremos o crédito dessas notas.', '', 'Ficamos à disposição para qualquer esclarecimento.', '', 'Atenciosamente,', assinatura or '']
+    return '\n'.join(t).rstrip() + '\n'
+
+
+def _cnpj(d):
+    d = re.sub(r'\D', '', str(d or ''))
+    return f'{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}' if len(d) == 14 else d
+
+
+def todos_os_textos(res, assinatura=''):
+    """Um arquivo só com a mensagem de cada fornecedor, separadas por uma linha."""
+    partes = [texto_fornecedor(res, c, assinatura) for c in fornecedores_a_corrigir(res)]
+    return ('\n' + '=' * 70 + '\n\n').join(p for p in partes if p)
