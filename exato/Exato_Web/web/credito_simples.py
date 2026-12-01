@@ -108,6 +108,12 @@ def pasta():
 
 def conferir(cnpj, de='', ate='', progresso=None):
     """Lê as NF-e de ENTRADA (não canceladas) da empresa no período, em lotes, e grava o resultado. Devolve o resumo gravado (com `id`)."""
+    res = _ler(cnpj, de, ate, progresso)
+    (pasta() / (res['id'] + '.json')).write_text(json.dumps(res, ensure_ascii=False), encoding='utf-8'); _limpar_antigas(); return res
+
+
+def _ler(cnpj, de='', ate='', progresso=None):
+    """Faz a leitura e devolve o resultado SEM gravar (o fechamento do mês só guarda os números)."""
     core = nucleo.core(); d = re.sub(r'\D', '', cnpj or ''); avisar = progresso or (lambda t: None)
     nome = ''
     try: nome = next((c.get('name') for c in core.db_list_companies(5000) if re.sub(r'\D', '', str(c['cnpj'])) == d), '') or ''
@@ -137,7 +143,7 @@ def conferir(cnpj, de='', ate='', progresso=None):
     aid = datetime.now().strftime('%Y%m%d-%H%M%S') + '-' + secrets.token_hex(2)
     res = {'id': aid, 'cnpj': d, 'empresa': nome or d, 'de': de, 'ate': ate, 'em': datetime.now().isoformat(timespec='seconds'), 'lidas': lidas, 'nao_simples': nao_simples,
            'contagem': contagem, 'valores': {g: str(v) for g, v in valores.items()}, 'linhas': linhas}
-    (pasta() / (aid + '.json')).write_text(json.dumps(res, ensure_ascii=False), encoding='utf-8'); _limpar_antigas(); return res
+    return res
 
 
 def _limpar_antigas(manter=60):
@@ -174,3 +180,55 @@ def gravar_xlsx(res, caminho):
             {'title': 'O que fazer', 'width': 70}, {'title': 'Chave de acesso', 'width': 46}]
     def lin(r): return [ROTULO[r['grupo']], r['numero'], r['data'], r['fornecedor'], r['fornecedor_cnpj'], r['valor_nota'], r['csosn'], r['credito'], r['aliquota'], MOTIVO[r['grupo']], r['chave']]
     return x.write_xlsx(caminho, [{'name': 'Divergentes e a conferir', 'columns': cols, 'rows': [lin(r) for r in a_conferir(res)]}, {'name': 'Todas as compras', 'columns': cols, 'rows': [lin(r) for r in res['linhas']]}])
+
+
+# ---------------------------------------------------------------------------------------------- aviso no Fechamento do mês
+import threading, time as _time
+
+_trava_mensal = threading.Lock(); _calculando = {'ativo': False}
+
+
+def _arquivo_mensal(): return pasta() / 'mensal.json'
+
+
+def _carregar_mensal():
+    try: return json.loads(_arquivo_mensal().read_text(encoding='utf-8'))
+    except Exception: return {}
+
+
+def _assinatura(con, cnpj, mes):
+    """Muda quando chega, some ou é cancelada uma NF-e de entrada do mês: a conferência guardada deixa de valer e é refeita."""
+    r = con.execute("SELECT COUNT(*), COALESCE(MAX(last_seen_at),''), COALESCE(SUM(status='Cancelado'),0) FROM documents WHERE cnpj=? AND family='nfe' AND direction='Entrada' AND status!='Evento' AND substr(issued_at,1,7)=?", (cnpj, mes)).fetchone()
+    return f'{r[0]}|{r[1]}|{r[2]}'
+
+
+def _calcular_mensal(pares):
+    core = nucleo.core()
+    try:
+        for cnpj, mes in pares:
+            try:
+                con = sqlite3.connect(str(core.DB_PATH), timeout=30)
+                try: sig = _assinatura(con, cnpj, mes)
+                finally: con.close()
+                res = _ler(cnpj, mes + '-01', mes + '-31')
+                with _trava_mensal:
+                    m = _carregar_mensal(); m[f'{cnpj}|{mes}'] = {'sig': sig, 'lidas': res['lidas'], 'contagem': res['contagem'], 'valores': res['valores'], 'em': res['em']}
+                    _arquivo_mensal().write_text(json.dumps(m, ensure_ascii=False), encoding='utf-8')
+            except Exception: pass
+            _time.sleep(0.05)          # sem pressa: não atrapalha quem está usando o site
+    finally: _calculando['ativo'] = False
+
+
+def mensal_para(pares):
+    """{(cnpj, 'AAAA-MM'): resumo ou None}. None = ainda sendo conferido (começa em segundo plano). Só lê o que já foi calculado; a conta vai sendo feita sozinha."""
+    core = nucleo.core(); guardado = _carregar_mensal(); out = {}; faltam = []
+    con = sqlite3.connect(str(core.DB_PATH), timeout=30)
+    try:
+        for cnpj, mes in pares:
+            e = guardado.get(f'{cnpj}|{mes}')
+            if e and e.get('sig') == _assinatura(con, cnpj, mes): out[(cnpj, mes)] = e
+            else: out[(cnpj, mes)] = None; faltam.append((cnpj, mes))
+    finally: con.close()
+    if faltam and not _calculando['ativo']:
+        _calculando['ativo'] = True; threading.Thread(target=_calcular_mensal, args=(faltam,), daemon=True, name='credito-mensal').start()
+    return out

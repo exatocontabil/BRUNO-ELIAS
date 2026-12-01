@@ -67,4 +67,19 @@ r = c.get('/credito-simples/' + aid + '/pdf'); assert r.status_code == 200 and r
 r = c.get('/credito-simples/' + aid + '/xlsx'); assert r.status_code == 200 and r.content[:2] == b'PK'
 assert c.get('/credito-simples/20260101-000000-abcd').status_code == 303 and c.get('/credito-simples/..%2Fx/pdf').status_code in (404, 303)
 assert 'Crédito do Simples' in c.get('/situacao').text                                                                          # no menu
+# --- aviso no Fechamento do mês
+pg = c.get('/fechamento'); assert pg.status_code == 200 and 'Crédito do Simples' in pg.text
+for _ in range(100):
+    pg = c.get('/fechamento').text
+    if 'Conferindo...' not in pg: break
+    time.sleep(0.1)
+assert '1 divergente(s)' in pg and 'R$ 7.00 em risco' in pg and f'/credito-simples?empresa={CN}&de=2026-10-01&ate=2026-10-31' in pg, pg[-1500:]
+pg2 = c.get(f'/credito-simples?empresa={CN}&de=2026-10-01&ate=2026-10-31').text; assert 'value="2026-10-01"' in pg2 and 'value="2026-10-31"' in pg2          # o link do aviso já abre com o mês
+# nota nova no mês: o aviso é refeito sozinho
+con = sqlite3.connect(str(core.DB_PATH)); con.execute("INSERT INTO documents(doc_id,cnpj,family,doc_type,direction,number,series,issued_at,value,status,access_key,xml,first_seen_at,last_seen_at) VALUES('d9',?,'nfe','NF-e','Entrada','99','1','2026-10-20T10:00:00','100.00','Autorizado',?,?,?,?)", (CN, '9' * 44, nfe(csosn='102', cpl=FRASE, numero='99'), agora + 'Z', agora + 'Z')); con.commit(); con.close()
+for _ in range(100):
+    pg = c.get('/fechamento').text
+    if 'Conferindo...' not in pg: break
+    time.sleep(0.1)
+assert '2 divergente(s)' in pg, pg[-1200:]
 print('Exato Web (crédito do Simples): OK')

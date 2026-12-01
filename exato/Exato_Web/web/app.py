@@ -1050,10 +1050,11 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return f'{ant.tm_year}-{ant.tm_mon:02d}-01', f'{ant.tm_year}-{ant.tm_mon:02d}-{calendar.monthrange(ant.tm_year, ant.tm_mon)[1]:02d}'
 
     @app.get('/credito-simples', response_class=HTMLResponse)
-    def credito_tela(request: Request, ok: str = '', erro: str = '', empresa: str = ''):
+    def credito_tela(request: Request, ok: str = '', erro: str = '', empresa: str = '', de: str = '', ate: str = ''):
         u, r = exigir(request)
         if r: return r
         ini, fim = _periodo_mes_anterior()
+        if re.fullmatch(r'\d{4}-\d{2}-\d{2}', de or '') and re.fullmatch(r'\d{4}-\d{2}-\d{2}', ate or ''): ini, fim = de, ate
         return pagina(request, 'credito_simples.html', {'empresas': empresas_lista(), 'hist': cs.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'credito'}, user=u)
 
     @app.post('/credito-simples')
@@ -1308,7 +1309,11 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     def fechamento_tela(request: Request, ok: str = ''):
         u, r = exigir(request)
         if r: return r
-        return pagina(request, 'fechamento.html', {'linhas': motor.fechamento_linhas()[:400], 'fechando': bool(motor.estado_fech['fechando']), 'cfg': motor.fechamento_cfg(), 'ok': ok, 'tela': 'fechamento',
+        linhas = motor.fechamento_linhas()[:400]
+        try: credito = cs.mensal_para([(l['cnpj'], l['mes']) for l in linhas])          # aviso do crédito do Simples: o que já foi conferido aparece; o resto é conferido em segundo plano
+        except Exception: credito = {}
+        for l in linhas: l['credito'] = credito.get((l['cnpj'], l['mes']), 'x') if credito else 'x'          # 'x' = sem informação (falha ao ler)
+        return pagina(request, 'fechamento.html', {'linhas': linhas, 'pendente_credito': any(l['credito'] is None for l in linhas), 'fechando': bool(motor.estado_fech['fechando']), 'cfg': motor.fechamento_cfg(), 'ok': ok, 'tela': 'fechamento',
                                                    'res': motor.estado_fech.get('resultado'), 'ultimo': motor.estado_fech.get('ultimo')}, user=u)
 
     @app.post('/fechamento/agora')
