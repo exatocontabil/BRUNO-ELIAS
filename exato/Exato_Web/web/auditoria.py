@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
-from . import config, nucleo, pdf_auditoria
+from . import auditoria_direcao, config, nucleo, pdf_auditoria
 
 ID_RE = re.compile(r'^\d{8}_\d{6}_\d{14}$')
 FAMILIAS = ('nfe', 'nfce')
@@ -33,7 +33,7 @@ def _dec(x):
 def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=None, progresso=None, movimento=''):
     """Roda a auditoria. `arquivos`: caminhos dos .xlsx do SAT; `familias`: ['nfe'] / ['nfce'] / ambos; datas 'AAAA-MM-DD'. Devolve o resumo gravado (com o `id`).
     `progresso(texto)` (opcional) conta em português em que etapa está (empresa com muitas notas leva minutos)."""
-    core = nucleo.core(); cnpj = _d(cnpj); avisar = progresso or (lambda t: None); movimento = movimento if movimento in ('entrada', 'saida') else ''          # '' = entrada e saída
+    core = nucleo.core(); auditoria_direcao.instalar(core); cnpj = _d(cnpj); avisar = progresso or (lambda t: None); movimento = movimento if movimento in ('entrada', 'saida') else ''          # '' = entrada e saída
     rotulo_mov = {'entrada': 'Entrada', 'saida': 'Saída'}.get(movimento, '')
     if len(cnpj) != 14 or not core._is_valid_cnpj(cnpj): raise AuditoriaErro('Escolha a empresa da auditoria.')
     selected = [f for f in FAMILIAS if f in set(familias or [])]
