@@ -384,10 +384,21 @@ class Motor:
 
     def _pos_rodada(self):
         """Depois da busca: copia os XMLs (se ligado), manda as NFS-e ao Box-e e fecha os meses prontos. Nunca prende a tela da busca."""
-        for etapa in ((self.copiar_repositorio if self.repo_cfg()['auto'] else None), self.enviar_boxe, self.fechar_meses):
+        for etapa in ((self.copiar_repositorio if self.repo_cfg()['auto'] else None), self.enviar_boxe, self.conferir_credito_novas, self.fechar_meses):
             try:
                 if etapa and not self.estado.get('rodando'): etapa()
             except Exception: pass
+
+    def conferir_credito_novas(self):
+        """Depois da busca: olha só as NF-e de entrada NOVAS e guarda um aviso para cada uma com crédito do Simples divergente (aparece no topo do site até a pessoa dispensar)."""
+        from . import credito_simples as cs
+        c = self.cfg.setdefault('credito_aviso', {}); c.setdefault('itens', [])
+        if not c.get('desde'): c['desde'] = (datetime.now() - timedelta(days=1)).isoformat(timespec='seconds')          # primeira vez: só o último dia (o histórico está na tela Fechamento)
+        itens, ultimo = cs.novas_divergentes(c['desde'])
+        if ultimo: c['desde'] = ultimo
+        conhecidos = {i['id'] for i in c['itens']}; c['itens'] = (c['itens'] + [i for i in itens if i['id'] not in conhecidos])[-200:]
+        if itens or ultimo: self.salvar_cfg()
+        return len(itens)
 
     def _zip_das_novas(self, cnpj, tipos, formato):
         """Busca manual com "gerar o ZIP ao terminar": ZIP (com os eventos das notas) só das notas que esta busca guardou."""

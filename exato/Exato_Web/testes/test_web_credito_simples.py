@@ -82,4 +82,15 @@ for _ in range(100):
     if 'Conferindo...' not in pg: break
     time.sleep(0.1)
 assert '2 divergente(s)' in pg, pg[-1200:]
+# --- aviso logo depois da busca
+motor = app.state.motor; assert motor.cfg.get('credito_aviso') is None or not motor.cfg['credito_aviso'].get('itens')
+assert motor.conferir_credito_novas() >= 3          # d1, d8 e d9 (entrada, não cancelada, divergente); d5 cancelada e d6 saída ficam de fora
+av = motor.cfg['credito_aviso']['itens']; assert {i['numero'] for i in av} == {'10', '17', '99'} and all(i['empresa'] for i in av), av
+assert motor.conferir_credito_novas() == 0 and len(motor.cfg['credito_aviso']['itens']) == 3          # só as novas: não repete
+pg = c.get('/situacao').text; assert '3 nota(s) nova(s) com crédito do Simples divergente' in pg          # banner no topo de todas as telas
+pg = c.get('/credito-simples').text; assert 'Avisos de notas novas' in pg and 'FORNECEDOR SIMPLES LTDA' in pg and 'nota(s) nova(s) com crédito' not in pg.split('<main')[1].split('Avisos de notas novas')[0]
+r = c.post('/credito-simples/avisos/dispensar', data={'csrf': 'falso'}); assert len(motor.cfg['credito_aviso']['itens']) == 3          # sem CSRF não dispensa
+tk2 = c.cookies.get('exato_csrf'); r = c.post('/credito-simples/avisos/dispensar', data={'csrf': tk2}); assert r.status_code == 303 and not motor.cfg['credito_aviso']['itens']
+assert 'nota(s) nova(s) com crédito' not in c.get('/situacao').text
+cs._limpar_antigas(0); assert (cs.pasta() / 'mensal.json').exists() and not list(cs.pasta().glob('2026*.json')) is False          # a limpeza das conferências antigas nunca apaga os avisos do fechamento
 print('Exato Web (crédito do Simples): OK')

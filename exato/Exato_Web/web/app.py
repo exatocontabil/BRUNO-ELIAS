@@ -78,7 +78,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
 
     def pagina(request, nome, ctx=None, status=200, user=None):
         c = dict(ctx or {}); tk = csrf_do_pedido(request)
-        c.update({'request': request, 'csrf': tk, 'usuario': user, 'atu_nova': ((motor.cfg.get('atualizacao') or {}).get('nova', '') if (user or {}).get('role') == 'admin' else ''), 'pp_pendente': _pp_pendente(user), **_disco_ctx(user), 'rotulos': ROTULOS_TIPO, 'asset_v': int(max((f.stat().st_mtime for f in (AQUI / 'static').iterdir() if f.is_file()), default=0))})
+        c.update({'request': request, 'csrf': tk, 'usuario': user, 'atu_nova': ((motor.cfg.get('atualizacao') or {}).get('nova', '') if (user or {}).get('role') == 'admin' else ''), 'pp_pendente': _pp_pendente(user), **_disco_ctx(user), 'credito_aviso_n': len((motor.cfg.get('credito_aviso') or {}).get('itens') or []), 'rotulos': ROTULOS_TIPO, 'asset_v': int(max((f.stat().st_mtime for f in (AQUI / 'static').iterdir() if f.is_file()), default=0))})
         resp = tpl.TemplateResponse(request, nome, c, status_code=status)
         if 'exato_csrf' not in request.cookies: cookie(resp, 'exato_csrf', tk, 86400 * 30, http_only=False)
         resp.headers['Cache-Control'] = 'no-cache, private' if nome == 'login.html' else 'no-store'          # tela de entrada: sem "no-store", para o navegador oferecer guardar a senha
@@ -1055,7 +1055,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if r: return r
         ini, fim = _periodo_mes_anterior()
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}', de or '') and re.fullmatch(r'\d{4}-\d{2}-\d{2}', ate or ''): ini, fim = de, ate
-        return pagina(request, 'credito_simples.html', {'empresas': empresas_lista(), 'hist': cs.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'credito'}, user=u)
+        return pagina(request, 'credito_simples.html', {'empresas': empresas_lista(), 'hist': cs.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'avisos': list(reversed((motor.cfg.get('credito_aviso') or {}).get('itens') or []))[:100], 'tela': 'credito'}, user=u)
 
     @app.post('/credito-simples')
     def credito_conferir(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), csrf: str = Form('')):
@@ -1071,6 +1071,14 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         tid = tarefas.iniciar('Conferindo o crédito do Simples', trabalho, u['id'], voltar='/credito-simples', chave='credito:' + d)          # empresa grande: responde na hora
         if not tid: return RedirectResponse(_msg('/credito-simples', 'erro', 'Já existe uma conferência dessa empresa em andamento. Espere terminar.'), status_code=303)
         return RedirectResponse('/tarefa/' + tid, status_code=303)
+
+    @app.post('/credito-simples/avisos/dispensar')
+    def credito_dispensar(request: Request, csrf: str = Form('')):
+        u, r = exigir(request)
+        if r: return r
+        if csrf_ok(request, csrf):
+            n = len((motor.cfg.get('credito_aviso') or {}).get('itens') or []); motor.cfg.setdefault('credito_aviso', {})['itens'] = []; motor.salvar_cfg(); log(u, 'CREDITO_SIMPLES_AVISOS_DISPENSADOS', str(n))
+        return RedirectResponse(_msg('/credito-simples', 'ok', 'Avisos dispensados.'), status_code=303)
 
     @app.get('/credito-simples/{aid}', response_class=HTMLResponse)
     def credito_resultado(request: Request, aid: str, grupo: str = ''):

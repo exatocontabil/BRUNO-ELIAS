@@ -146,8 +146,13 @@ def _ler(cnpj, de='', ate='', progresso=None):
     return res
 
 
+def _conferencias():
+    """Só os arquivos de conferência (AAAAMMDD-HHMMSS-xxxx.json); `mensal.json` (avisos do fechamento) é outra coisa e nunca é apagado nem listado."""
+    return sorted((p for p in pasta().glob('*.json') if re.fullmatch(r'\d{8}-\d{6}-[0-9a-f]{4}', p.stem)), key=lambda p: p.name, reverse=True)
+
+
 def _limpar_antigas(manter=60):
-    arqs = sorted(pasta().glob('*.json'), key=lambda p: p.name, reverse=True)
+    arqs = _conferencias()
     for a in arqs[manter:]:
         try: a.unlink()
         except OSError: pass
@@ -161,7 +166,7 @@ def ler(aid):
 
 def historico(limite=15, cnpj=''):
     out = []
-    for a in sorted(pasta().glob('*.json'), key=lambda p: p.name, reverse=True):
+    for a in _conferencias():
         try: r = json.loads(a.read_text(encoding='utf-8'))
         except Exception: continue
         if cnpj and r.get('cnpj') != cnpj: continue
@@ -232,3 +237,23 @@ def mensal_para(pares):
     if faltam and not _calculando['ativo']:
         _calculando['ativo'] = True; threading.Thread(target=_calcular_mensal, args=(faltam,), daemon=True, name='credito-mensal').start()
     return out
+
+
+# ---------------------------------------------------------------------------------------------- aviso logo depois da busca
+def novas_divergentes(desde, limite=5000):
+    """NF-e de ENTRADA (não canceladas) que o Exato guardou depois de `desde` e que são divergentes (a nota diz que permite o crédito, mas o código não permite).
+    Devolve (lista de avisos, momento da última nota vista). Só lê o banco."""
+    core = nucleo.core(); nomes = {}
+    try: nomes = {re.sub(r'\D', '', str(c['cnpj'])): c.get('name') or '' for c in core.db_list_companies(5000)}
+    except Exception: pass
+    con = sqlite3.connect(str(core.DB_PATH), timeout=30); itens = []; ultimo = ''
+    try:
+        rows = con.execute("SELECT doc_id, cnpj, number, issued_at, first_seen_at, xml FROM documents WHERE family='nfe' AND direction='Entrada' AND status NOT IN ('Evento','Cancelado') AND first_seen_at>? ORDER BY first_seen_at LIMIT ?", (desde or '', int(limite))).fetchall()
+    finally: con.close()
+    for doc_id, cnpj, numero, emitida, visto, xml in rows:
+        ultimo = max(ultimo, str(visto or ''))
+        a = analisar(xml)
+        if a['grupo'] != 'divergente': continue
+        itens.append({'id': str(doc_id), 'cnpj': cnpj, 'empresa': nomes.get(cnpj) or cnpj, 'mes': str((a['data'] or emitida or ''))[:7], 'numero': a['numero'] or str(numero or ''), 'fornecedor': a['fornecedor'],
+                      'credito': str(a['valor']) if a['valor'] else '', 'em': datetime.now().isoformat(timespec='seconds')})
+    return itens, ultimo
