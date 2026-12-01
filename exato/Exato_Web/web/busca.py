@@ -133,6 +133,22 @@ class Motor:
         """Qual A1 do cofre usar primeiro: o da própria empresa; se não há, o de um contador (procuração). None se nenhum."""
         c = self.certificados_para(cnpj); return c[0] if c else None
 
+    # ------------------------------------------------------------ bloqueio da SEFAZ por excesso de tentativas (cStat 656/657)
+    BLOQUEIO_HORAS = 1
+
+    def bloqueio_sefaz(self, cnpj):
+        """Segundos que faltam para voltar a consultar a NF-e desta empresa depois de a SEFAZ bloquear por excesso de tentativas (0 = livre)."""
+        ate = (self.cfg.get('nfe_bloqueio') or {}).get(_d(cnpj))
+        try: return max(0, int((datetime.fromisoformat(str(ate)) - datetime.now()).total_seconds())) if ate else 0
+        except Exception: return 0
+
+    def marcar_bloqueio(self, cnpj, cstat, motivo=''):
+        """A SEFAZ respondeu 656/657 (excesso de tentativas): o Exato para de insistir por 1 hora (insistir só prolonga o bloqueio) e deixa o motivo no registro."""
+        if str(cstat) not in ('656', '657'): return
+        m = self.cfg.setdefault('nfe_bloqueio', {}); m[_d(cnpj)] = (datetime.now() + timedelta(hours=self.BLOQUEIO_HORAS)).isoformat(timespec='seconds'); self.salvar_cfg()
+        try: self.core.setup_logging().info(f'Web: SEFAZ bloqueou a consulta de NF-e por excesso de tentativas (cStat {cstat}) - empresa {_d(cnpj)[-8:]}: sem nova consulta por {self.BLOQUEIO_HORAS} h. {str(motivo)[:120]}')
+        except Exception: pass
+
     def lembrar_certificado(self, cnpj, cid):
         """Guarda qual certificado de contador funcionou para a empresa (a próxima busca começa por ele)."""
         if not str(cid).startswith('escritorio'): return
@@ -206,11 +222,11 @@ class Motor:
         def familia(family):
             try:
                 if family == 'nfe':
-                    espera, control = core.nfe_cooldown_remaining(cfg, cnpj)
+                    espera, control = core.nfe_cooldown_remaining(cfg, cnpj); bloqueio = self.bloqueio_sefaz(cnpj); espera = max(espera, bloqueio)
                     if espera > 0:
                         prox = str(control.get('next_actor') or '1'); lab = 'Emitente / Saída' if prox == '1' else 'Destinatário / Entrada'
                         res = {'ok': False, 'documents': [], 'batches': 0, 'last_nsu': None, 'next_nsu': None, 'last_info': {'cstat': str(control.get('last_cstat') or ''), 'motivo': str(control.get('last_end_reason') or '')},
-                               'new_count': 0, 'duplicate_count': 0, 'deferred_actor': prox, 'deferred_label': lab, 'cooldown_remaining': espera, 'end_reason': f'aguardando {core._format_nfe_wait(espera)} para consultar {lab}'}
+                               'new_count': 0, 'duplicate_count': 0, 'deferred_actor': prox, 'deferred_label': lab, 'cooldown_remaining': espera, 'end_reason': f'aguardando {core._format_nfe_wait(espera)} para consultar {lab}' + (' (a SEFAZ bloqueou por excesso de tentativas)' if bloqueio else '')}
                     else:
                         def ator(a):
                             lab, suf = core.nfe_actor_meta(a); chave = core._sync_state_key(cnpj, suf); item = core.get_sync_state_item(cfg, cnpj, suf)
@@ -286,6 +302,7 @@ class Motor:
             elif cancel: cod = 'cancelada_pelo_usuario'
             else: cod = self.motivos.classificar(texto, cst)
             detalhe_cod = (f'cStat {cst}: ' if cst else '') + ((re.sub(r'\s+', ' ', str(info.get('motivo') or '')).strip() or texto) if cod in ('ok', 'sem_novas', 'janela') else texto)
+            if fam == 'nfe': self.marcar_bloqueio(cnpj, cst, info.get('motivo'))
             codigos.append(cod); self.ocorrencia(cnpj, fam, cod, detalhe_cod); self.and_final(fam, cod, novos=int(rr.get('new_count') or 0), detalhe=detalhe_cod)
             if rr.get('ok'):
                 try:
@@ -652,8 +669,8 @@ class Motor:
                 nome = ab.NOMES.get(fam, fam) + (' (saída)' if ator == '1' else ' (entrada)' if ator == '2' else '')
                 plano = ab.janela(str(core.DB_PATH), cnpj, fam, ator, itens)
                 if fam == 'nfe':
-                    espera, _c = core.nfe_cooldown_remaining(self.cfg, cnpj)
-                    if espera > 0: resumo['esperar'].append(f'{nome}: a SEFAZ pede para esperar {core._format_nfe_wait(espera)}'); continue
+                    espera, _c = core.nfe_cooldown_remaining(self.cfg, cnpj); bloqueio = self.bloqueio_sefaz(cnpj); espera = max(espera, bloqueio)
+                    if espera > 0: resumo['esperar'].append(f'{nome}: ' + ('a SEFAZ bloqueou por excesso de tentativas; tente de novo em ' if bloqueio else 'a SEFAZ pede para esperar ') + core._format_nfe_wait(espera)); continue
                     fetch = lambda th, c, n, a=int(ator or 2): core._fetch_log('NF-e', c, n, lambda: core.test_sef_nfe_webservice(th, c, homolog, 1, n, a))
                 else:
                     fetch = lambda th, c, n: core._fetch_log('NFC-e', c, n, lambda: core.test_sef_nfce_webservice(th, c, 1, 3, n))
@@ -670,6 +687,9 @@ class Motor:
                     except Exception: pass
                 r = core.sync_documents_automatically(fetch, thumb, cnpj, f'{fam}_{ator}_dirigida', start_nsu=plano['inicio'], progress_cb=cb, stop_cb=lambda: parou[0] or self.cancelado())
                 info_fim = r.get('last_info') or {}
+                try: core.setup_logging().info(f"Web: busca dirigida {nome} - empresa {cnpj[-8:]}: faixa de NSU {plano['inicio']} a {plano['fim'] or 'fim'} (notas que faltam: {len(itens)}, de {plano['de']} a {plano['ate']}); resposta cStat {info_fim.get('cstat') or '-'}; {resumo['novos']} nota(s) nova(s) até aqui")
+                except Exception: pass
+                if fam == 'nfe': self.marcar_bloqueio(cnpj, str(info_fim.get('cstat') or ''), info_fim.get('motivo'))
                 if fam == 'nfe' and str(info_fim.get('cstat') or ''):
                     try: core.record_nfe_actor_result(self.cfg, cnpj, str(ator or 2), str(info_fim.get('cstat')), str(info_fim.get('motivo') or r.get('end_reason') or ''))
                     except Exception: pass
