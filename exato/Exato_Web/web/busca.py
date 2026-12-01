@@ -9,7 +9,7 @@ import os, re, shutil, sqlite3, sys, threading, time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import config, exportar, nucleo
+from . import config, exportar, memoria, nucleo
 from .cofre import CofreErro
 
 FAMILIAS_XML = ('nfe', 'nfce', 'cte')
@@ -231,9 +231,15 @@ class Motor:
                 res = {'ok': False, 'documents': [], 'batches': 0, 'last_nsu': None, 'message': str(exc), 'last_info': {}, 'new_count': 0, 'duplicate_count': 0}
             with lock: results[family] = res
 
-        ths = [threading.Thread(target=familia, args=(f,), daemon=True) for f in fams]
-        for t in ths: t.start()
-        for t in ths: t.join()
+        if memoria.apertada():          # computador pequeno ou sem memória livre: um tipo de nota por vez (cada um abre um programa auxiliar do Windows)
+            memoria.esperar_folga(time.sleep, self.cancelado)
+            for f in fams:
+                if self.cancelado(): break
+                familia(f)
+        else:
+            ths = [threading.Thread(target=familia, args=(f,), daemon=True) for f in fams]
+            for t in ths: t.start()
+            for t in ths: t.join()
         core.busca_progresso_fim()
         return self._concluir_xml(cnpj, results, run_id)
 
@@ -339,6 +345,7 @@ class Motor:
             for i, comp in enumerate(empresas, 1):
                 if self.cancelado(): break
                 cnpj = _d(comp.get('cnpj')); self.estado.update(empresa=comp.get('name') or cnpj, indice=i); self.and_iniciar(cnpj, comp.get('name') or cnpj, tipos)
+                memoria.esperar_folga(time.sleep, self.cancelado)          # memória no fim: espera um pouco antes da próxima empresa (a busca nunca fica presa: no máximo 90 s)
                 cid = self.certificado_para(cnpj)
                 if cid is None:
                     resumo['sem_certificado'] += 1; self.ocorrencia(cnpj, tipos, 'sem_a1', '')

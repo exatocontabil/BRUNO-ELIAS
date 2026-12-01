@@ -202,9 +202,10 @@ def _carregar_mensal():
 
 
 def _assinatura(con, cnpj, mes):
-    """Muda quando chega, some ou é cancelada uma NF-e de entrada do mês: a conferência guardada deixa de valer e é refeita."""
-    r = con.execute("SELECT COUNT(*), COALESCE(MAX(last_seen_at),''), COALESCE(SUM(status='Cancelado'),0) FROM documents WHERE cnpj=? AND family='nfe' AND direction='Entrada' AND status!='Evento' AND substr(issued_at,1,7)=?", (cnpj, mes)).fetchone()
-    return f'{r[0]}|{r[1]}|{r[2]}'
+    """Muda quando chega, some ou é cancelada uma NF-e de entrada do mês: a conferência guardada deixa de valer e é refeita. Usa só colunas do índice (não abre o XML de nenhuma nota)."""
+    ini = mes + '-01'; fim = mes + '-32'
+    r = con.execute("SELECT COUNT(*), COALESCE(SUM(status='Cancelado'),0) FROM documents WHERE cnpj=? AND family='nfe' AND direction='Entrada' AND issued_at>=? AND issued_at<? AND status!='Evento'", (cnpj, ini, fim)).fetchone()
+    return f'{r[0]}|{r[1]}'
 
 
 def _calcular_mensal(pares):

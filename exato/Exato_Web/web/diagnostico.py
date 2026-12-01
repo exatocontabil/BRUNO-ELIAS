@@ -7,7 +7,7 @@ import io, json, os, platform, re, shutil, sqlite3, sys, zipfile
 from datetime import datetime
 from pathlib import Path
 
-from . import config
+from . import config, memoria
 
 LIMITE_REGISTRO = 400 * 1024          # final de cada registro
 RX_CNPJ = re.compile(r'\b(\d{2})\.?(\d{3})\.?(\d{3})/?(\d{4})-?(\d{2})\b')
@@ -65,6 +65,7 @@ def resumo(core, motor, agora=None):
     agora = agora or datetime.now(); dados = Path(config.DADOS); partes = []
     partes.append(_secao('Exato Web', lambda: f"Versão: {_versao()}\nGerado em: {agora:%d/%m/%Y %H:%M:%S}\nHTTPS no site: {'sim' if config.HTTPS else 'não'}\nCódigo do celular obrigatório: {'sim' if config.EXIGIR_2FA else 'não'}"))
     partes.append(_secao('Computador', lambda: f"Sistema: {platform.platform()}\nMáquina: {platform.machine()}\nPython: {sys.version.split()[0]}"))
+    partes.append(_secao('Memória', memoria.texto))
     def disco():
         out = []
         for rot, p in (('Dados do Exato', dados), ('Cópias de XML', Path(config.ARQUIVOS))):

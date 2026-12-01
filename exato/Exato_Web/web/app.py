@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
+from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
 from .agendador import Agendador
 from .busca import Motor
 from .cofre import Cofre, CofreErro, carregar_chave_mestra, ler_pfx
@@ -44,7 +44,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
     motor = Motor(core, cofre, nfse_transport=nfse_transport); motor.manifestador = manif.Manifestador(core, cofre, motor.certificado_para, transporte=manif_transporte); agendador = Agendador(motor); app.state.motor, app.state.agendador = motor, agendador
     app.state.motor = motor; app.state.registrar_lenta = lambda req, dur: _registrar_lenta(req, dur)
     tarefas = tf.Tarefas(registrar_erro=lambda e: core.log_exception('Web: tarefa em segundo plano', (type(e), e, e.__traceback__))); app.state.tarefas = tarefas
-    if iniciar_agendador: agendador.iniciar()
+    if iniciar_agendador: agendador.iniciar(); indices_banco.iniciar(core.DB_PATH, motor)          # índices de leitura rápida (uma vez, em segundo plano)
     motivos = nucleo.modulo('exato_busca_motivos'); situacao = nucleo.modulo('exato_situacao_busca')
 
     # ------------------------------------------------------------ ajudantes
@@ -477,12 +477,18 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
 
     def csrf_cabecalho(request): return csrf_ok(request, request.headers.get('x-csrf', ''))
 
+    _cache_resumo = {}; _trava_resumo = __import__('threading').Lock()
+
     @app.get('/exatinho/resumo')
     def exatinho_resumo(request: Request):
         u, r = exigir(request)
         if r: return Response('{}', status_code=401, media_type='application/json')
         import json
-        resp = exa.resposta_resumo(exa_dados(), u.get('name', ''))
+        with _trava_resumo:          # vários pedidos ao mesmo tempo (várias abas) esperam um só montar o resumo e reaproveitam
+            c_ = _cache_resumo.get(u.get('name', ''))
+            if c_ and time.time() - c_[0] < 45: resp = dict(c_[1])
+            else:
+                resp = exa.resposta_resumo(exa_dados(), u.get('name', '')); _cache_resumo[u.get('name', '')] = (time.time(), dict(resp))
         itens = [i for i in resp.get('lines', [])]
         resp['badge'] = sum(1 for l in itens if l.startswith('⚠')) + sum(1 for l in itens if not l.startswith('⚠') and 'em dia' not in l)
         resp['sugestoes'] = exa.sugestoes_iniciais()

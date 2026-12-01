@@ -7,7 +7,7 @@ Regras: é um ato em nome do cliente, por isso NUNCA é automático por padrão 
 é manifestada uma vez; só a Ciência (a manifestação conclusiva — confirmar, desconhecer, operação não realizada — é decisão do contador, fora daqui).
 O evento é montado e ASSINADO aqui (XML-DSig, RSA-SHA1, como o layout da NF-e exige) com a chave do A1 guardado, e enviado ao Ambiente Nacional com o
 certificado no repositório do Windows (mesma forma das consultas de distribuição). Testado só com a SEFAZ simulada: use primeiro o ambiente de homologação."""
-import base64, hashlib, re, sqlite3, subprocess, sys, threading
+import base64, hashlib, re, sqlite3, subprocess, sys, threading, time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -116,23 +116,30 @@ def transporte_windows(thumb, url, corpo):
 class Manifestador:
     def __init__(self, core, cofre, certificado_para, transporte=None, homologacao=False):
         self.core, self.cofre, self.certificado_para = core, cofre, certificado_para; self.transporte = transporte or transporte_windows; self.homologacao = homologacao
-        self.caminho = config.DADOS / 'web.db'; self._trava = threading.Lock()
+        self.caminho = config.DADOS / 'web.db'; self._trava = threading.Lock(); self._trava_cache = threading.Lock(); self._cache = {}
         c = self._con(); c.execute("""CREATE TABLE IF NOT EXISTS manifestacoes(chave TEXT NOT NULL, tipo TEXT NOT NULL, cnpj TEXT NOT NULL, estado TEXT NOT NULL, cstat TEXT, motivo TEXT, protocolo TEXT, em TEXT, por TEXT, PRIMARY KEY(chave, tipo))"""); c.commit(); c.close()
 
     def _con(self): return sqlite3.connect(self.caminho, timeout=15)
 
     def _db(self): return sqlite3.connect(str(self.core.DB_PATH), timeout=30)
 
-    def pendentes(self, cnpj='', limite=2000):
+    def pendentes(self, cnpj='', limite=2000, fresco=False):
         """NF-e de ENTRADA que ainda são só resumo (sem o XML completo) e cuja ciência ainda não foi manifestada. [{'doc_id','cnpj','chave','data','numero'}]"""
-        con = self._db(); cnpj = re.sub(r'\D', '', cnpj or '')
+        cnpj = re.sub(r'\D', '', cnpj or ''); chave_cache = (cnpj, int(limite))
+        with self._trava_cache:          # a consulta abre o XML de TODAS as NF-e de entrada (num banco grande, dezenas de segundos): guarda por 3 minutos e várias abas esperam uma só
+            guardado = self._cache.get(chave_cache)
+            if guardado and not fresco and time.time() - guardado[0] < 180: rows = guardado[1]
+            else: rows = self._ler_pendentes(cnpj, limite); self._cache[chave_cache] = (time.time(), rows)
+        feitas = set(self._chaves_ok())
+        return [{'doc_id': r[0], 'cnpj': r[1], 'chave': r[2], 'data': str(r[3] or '')[:10], 'numero': r[4] or ''} for r in rows if r[2] not in feitas]
+
+    def _ler_pendentes(self, cnpj, limite):
+        con = self._db()
         try:
             sql = ("SELECT doc_id, cnpj, access_key, issued_at, number FROM documents WHERE family='nfe' AND direction='Entrada' AND status<>'Evento' AND length(COALESCE(access_key,''))=44 "
                    "AND (instr(substr(CAST(xml AS TEXT),1,400),'<resNFe')>0 OR instr(substr(CAST(xml AS TEXT),1,400),':resNFe')>0)" + (' AND cnpj=?' if cnpj else '') + " ORDER BY issued_at LIMIT ?")
-            rows = con.execute(sql, ((cnpj,) if cnpj else ()) + (int(limite),)).fetchall()
+            return con.execute(sql, ((cnpj,) if cnpj else ()) + (int(limite),)).fetchall()
         finally: con.close()
-        feitas = set(self._chaves_ok())
-        return [{'doc_id': r[0], 'cnpj': r[1], 'chave': r[2], 'data': str(r[3] or '')[:10], 'numero': r[4] or ''} for r in rows if r[2] not in feitas]
 
     def _chaves_ok(self):
         c = self._con()
@@ -159,7 +166,7 @@ class Manifestador:
         cnpj = re.sub(r'\D', '', cnpj or ''); agora = agora or datetime.now(); res = {'registradas': 0, 'ja': 0, 'erros': [], 'restantes': 0}
         if not self._trava.acquire(blocking=False): res['erros'].append('Já existe uma manifestação em andamento.'); return res
         try:
-            lista = self.pendentes(cnpj, limite=100000); res['restantes'] = max(0, len(lista) - int(limite)); lista = lista[:int(limite)]
+            lista = self.pendentes(cnpj, limite=100000, fresco=True); res['restantes'] = max(0, len(lista) - int(limite)); lista = lista[:int(limite)]
             if not lista: return res
             cid = self.certificado_para(cnpj)
             if cid is None: res['erros'].append('Esta empresa não tem certificado A1 guardado (nem o do escritório).'); return res
