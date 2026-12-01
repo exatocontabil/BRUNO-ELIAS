@@ -85,6 +85,15 @@ assert 'EMPRESA TESTE LTDA' in c.get('/empresas').text
 r = c.post('/certificados', data={'empresa': CN, 'senha': 'senha-do-a1', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX, 'application/x-pkcs12')}); assert 'ok=' in r.headers['location']
 r = c.post('/certificados', data={'empresa': CN, 'senha': 'errada', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX, 'application/x-pkcs12')}); assert 'erro=' in r.headers['location']
 pg = c.get('/certificados').text; assert 'Guardado' in pg or 'EMPRESA TESTE' in pg and 'senha-do-a1' not in pg
+# envio SEM escolher a empresa: certificado de empresa vai para a empresa; o de pessoa (CPF, do contador) vai para o escritório e substitui o anterior
+CN2 = '45723174000110'; PFX2 = gerar_a1(CN2, 'senha2', nome='OUTRA EMPRESA LTDA')
+r = c.post('/certificados', data={'empresa': '', 'senha': 'senha2', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX2, 'application/x-pkcs12')}); assert 'ok=' in r.headers['location'] and 'empresa' in r.headers['location'].lower() and cofre.info(CN2), r.headers['location']
+PFX_CPF = gerar_a1('08456890960', 'senha3', nome='CONTADOR FULANO')          # 11 dígitos: pessoa, não empresa
+r = c.post('/certificados', data={'empresa': '', 'senha': 'senha3', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF, 'application/x-pkcs12')}); assert 'ok=' in r.headers['location'] and 'escrit' in r.headers['location'].lower() and cofre.info('escritorio'), r.headers['location']
+PFX_CPF2 = gerar_a1('08456890960', 'senha4', nome='CONTADOR NOVO')
+r = c.post('/certificados', data={'empresa': '', 'senha': 'senha4', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF2, 'application/x-pkcs12')}); assert 'substituiu' in r.headers['location'].lower() or 'substituiu' in __import__('urllib.parse', fromlist=['unquote']).unquote_plus(r.headers['location']).lower(), r.headers['location']
+r = c.post('/certificados', data={'empresa': '', 'senha': 'errada', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF, 'application/x-pkcs12')}); assert 'erro=' in r.headers['location']
+assert 'Descobrir sozinho' in c.get('/certificados').text
 assert 'Guardado' in c.get('/empresas').text
 # situação da busca e documentos
 con = sqlite3.connect(str(core.DB_PATH)); agora = datetime.datetime.now().isoformat(timespec='seconds')

@@ -331,12 +331,20 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if not csrf_ok(request, csrf): return RedirectResponse('/certificados?erro=A+página+expirou.', status_code=303)
         dados = await arquivo.read(5 * 1024 * 1024 + 1) if arquivo else b''
         if not dados or len(dados) > 5 * 1024 * 1024: return RedirectResponse('/certificados?erro=Escolha+o+arquivo+do+certificado+A1+(.pfx+ou+.p12).', status_code=303)
+        from urllib.parse import quote
+        automatico = not (empresa or '').strip()
+        if automatico:          # sem escolher: o certificado de empresa (e-CNPJ) vai para a empresa dele; o de pessoa (e-CPF, do contador) vai para o escritório
+            try: lido = ler_pfx(dados, senha)
+            except CofreErro as e: return RedirectResponse('/certificados?erro=' + quote(str(e)), status_code=303)
+            tc = lido.get('titular_cnpj') or ''; empresa = tc if len(tc) == 14 and core._is_valid_cnpj(tc) else 'escritorio'
+        anterior = cofre.info('escritorio') if empresa == 'escritorio' else None
         try: info = cofre.guardar(empresa, dados, senha, enviado_por=u.get('email', ''))
-        except CofreErro as e:
-            from urllib.parse import quote
-            return RedirectResponse('/certificados?erro=' + quote(str(e)), status_code=303)
+        except CofreErro as e: return RedirectResponse('/certificados?erro=' + quote(str(e)), status_code=303)
+        if automatico and info['id'] != 'escritorio': core.db_register_company(info['id'], pp.nome_do_certificado(info.get('titular')))
         log(u, 'CERTIFICADO_ENVIADO', f"{info['id']} titular {info['titular'][:60]} validade {info['validade']}")
-        return RedirectResponse('/certificados?ok=Certificado+guardado+com+segurança.', status_code=303)
+        quem = 'do escritório (contador)' if info['id'] == 'escritorio' else f"da empresa {core._format_cnpj(info['id'])}"
+        troca = f" Ele substituiu o certificado anterior ({anterior.get('titular', '')})." if anterior and anterior.get('thumbprint') != info.get('thumbprint') else ''
+        return RedirectResponse(_msg('/certificados', 'ok', f"Certificado {quem} guardado com segurança.{troca}"), status_code=303)
 
     @app.post('/certificados/remover')
     def certificado_remover(request: Request, empresa: str = Form(''), csrf: str = Form('')):
