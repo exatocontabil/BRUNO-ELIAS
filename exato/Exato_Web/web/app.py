@@ -330,7 +330,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         u, r = exigir(request)
         if r: return r
         emp = empresas_lista(); nomes = {e['cnpj']: f"{e['nome']} — {e['cnpj_fmt']}" for e in emp}
-        certs = [dict(c, nome=nomes.get(c.get('id'), 'Escritório (certificado com procuração)' if c.get('id') == 'escritorio' else c.get('id'))) for c in cofre.listar()]
+        certs = [dict(c, nome=nomes.get(c.get('id'), ('Contador — ' + str(c.get('titular') or '').split(':')[0].title()) if str(c.get('id')).startswith('escritorio') else c.get('id'))) for c in cofre.listar()]
         return pagina(request, 'certificados.html', {'empresas': emp, 'certs': certs, 'ok': ok, 'erro': erro, 'tela': 'certificados'}, user=u)
 
     @app.post('/certificados')
@@ -346,13 +346,18 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             try: lido = ler_pfx(dados, senha)
             except CofreErro as e: return RedirectResponse('/certificados?erro=' + quote(str(e)), status_code=303)
             tc = lido.get('titular_cnpj') or ''; empresa = tc if len(tc) == 14 and core._is_valid_cnpj(tc) else 'escritorio'
-        anterior = cofre.info('escritorio') if empresa == 'escritorio' else None
+        if empresa == 'escritorio':          # certificado de contador: cada pessoa tem a sua vaga (renovar troca o dela; outra pessoa entra numa vaga nova)
+            try: lido = lido if automatico else ler_pfx(dados, senha)
+            except CofreErro as e: return RedirectResponse('/certificados?erro=' + quote(str(e)), status_code=303)
+            empresa = cofre.vaga_escritorio(lido.get('titular'))
+        anterior = cofre.info(empresa) if empresa.startswith('escritorio') else None
         try: info = cofre.guardar(empresa, dados, senha, enviado_por=u.get('email', ''))
         except CofreErro as e: return RedirectResponse('/certificados?erro=' + quote(str(e)), status_code=303)
-        if automatico and info['id'] != 'escritorio': core.db_register_company(info['id'], pp.nome_do_certificado(info.get('titular')))
+        if automatico and not info['id'].startswith('escritorio'): core.db_register_company(info['id'], pp.nome_do_certificado(info.get('titular')))
         log(u, 'CERTIFICADO_ENVIADO', f"{info['id']} titular {info['titular'][:60]} validade {info['validade']}")
-        quem = 'do escritório (contador)' if info['id'] == 'escritorio' else f"da empresa {core._format_cnpj(info['id'])}"
-        troca = f" Ele substituiu o certificado anterior ({anterior.get('titular', '')})." if anterior and anterior.get('thumbprint') != info.get('thumbprint') else ''
+        nome_c = str(info.get('titular') or '').split(':')[0].title()
+        quem = f'do contador {nome_c}' if info['id'].startswith('escritorio') else f"da empresa {core._format_cnpj(info['id'])}"
+        troca = f" Ele renovou o certificado anterior dessa mesma pessoa." if anterior else (f" O escritório agora tem {len(cofre.ids_escritorio())} certificado(s) de contador." if info['id'].startswith('escritorio') else '')
         return RedirectResponse(_msg('/certificados', 'ok', f"Certificado {quem} guardado com segurança.{troca}"), status_code=303)
 
     @app.post('/certificados/remover')
@@ -440,7 +445,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
 
     # ------------------------------------------------------------ Exatinho (assistente local: situação da busca e dúvidas de uso)
     def exa_linhas():
-        cfg = motor.cfg; oc = motivos.ultimas(str(core.DB_PATH)); esc = cofre.info('escritorio'); esc_ok = bool(esc and not esc.get('vencido'))
+        cfg = motor.cfg; oc = motivos.ultimas(str(core.DB_PATH)); esc_ok = any(not (cofre.info(i) or {}).get('vencido') for i in cofre.ids_escritorio())
         out = situacao.linhas(str(core.DB_PATH), cfg, None, ocorrencias=oc, diagnostico={}, acessos=dict(cfg.get('nfse_acesso') or {}))
         for l in out: l['certificado'] = cofre.info(l['cnpj']); l['cert_escritorio'] = esc_ok
         return out
@@ -451,8 +456,9 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             for e in empresas_lista():
                 i = e.get('certificado')
                 if i: lista.append({'nome': e['nome'], 'validade': i.get('validade'), 'vencido': bool(i.get('vencido'))})
-            i = cofre.info('escritorio')
-            if i: lista.append({'nome': 'o certificado do escritório', 'validade': i.get('validade'), 'vencido': bool(i.get('vencido'))})
+            for cid in cofre.ids_escritorio():
+                i = cofre.info(cid)
+                if i: lista.append({'nome': 'o certificado do contador ' + str(i.get('titular') or '').split(':')[0].title(), 'validade': i.get('validade'), 'vencido': bool(i.get('vencido'))})
             return lista
         def sem_evento():
             por = {}
@@ -700,7 +706,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if est['concluido'] and not pp.memoria(motor.cfg).get('concluido'): pp.memoria(motor.cfg)['concluido'] = True; motor.salvar_cfg()
         atual = passo if passo in [x[0] for x in pp.PASSOS] else (est['proximo'] or 'busca')
         nomes = {e['cnpj']: e['nome'] for e in emps}
-        lista = [dict(x, nome=nomes.get(x.get('id'), 'Certificado do escritório' if x.get('id') == 'escritorio' else x.get('id'))) for x in certs]
+        lista = [dict(x, nome=nomes.get(x.get('id'), 'Certificado do contador ' + str(x.get('titular') or '').split(':')[0].title() if str(x.get('id')).startswith('escritorio') else x.get('id'))) for x in certs]
         d = {'est': est, 'atual': atual, 'certs': lista, 'empresas': emps, 'copia': c, 'ok': ok, 'erro': erro, 'tela': 'comecar', 'pode_buscar': bool(certs and emps)}
         d.update(extra or {}); return d
 
@@ -721,15 +727,15 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         try: info = ler_pfx(dados, senha)
         except CofreErro as e: return volta(str(e))
         if info['vencido']: return volta(f"Este certificado venceu em {info['validade']}. Envie o certificado novo.")
-        if tipo == 'escritorio': chave = 'escritorio'
+        if tipo == 'escritorio': chave = cofre.vaga_escritorio(info.get('titular'))
         else:
             chave = info.get('titular_cnpj') or re.sub(r'\D', '', cnpj)
             if len(chave) != 14 or not core._is_valid_cnpj(chave): return volta('Não consegui ler o CNPJ deste certificado. Digite o CNPJ da empresa no campo "CNPJ", ou escolha "Certificado do escritório".')
         try: guardado = cofre.guardar(chave, dados, senha, enviado_por=u.get('email', ''))
         except CofreErro as e: return volta(str(e))
-        if chave != 'escritorio': core.db_register_company(chave, pp.nome_do_certificado(info.get('titular')))
+        if not chave.startswith('escritorio'): core.db_register_company(chave, pp.nome_do_certificado(info.get('titular')))
         log(u, 'CERTIFICADO_ENVIADO', f"{chave} (primeiros passos) validade {guardado['validade']}")
-        quem = 'do escritório' if chave == 'escritorio' else f"da empresa {core._format_cnpj(chave)}"
+        quem = 'do escritório' if chave.startswith('escritorio') else f"da empresa {core._format_cnpj(chave)}"
         return RedirectResponse(_msg('/comecar', 'ok', f"Certificado {quem} guardado com segurança. Vence em {guardado['validade'][8:10]}/{guardado['validade'][5:7]}/{guardado['validade'][:4]}."), status_code=303)
 
     @app.post('/comecar/empresas', response_class=HTMLResponse)
@@ -1028,7 +1034,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if len(d) == 14:
             cfg = motor.cfg; oc = motivos.ultimas(str(core.DB_PATH))
             for l in situacao.linhas(str(core.DB_PATH), cfg, None, ocorrencias=oc, diagnostico={}, acessos=dict(cfg.get('nfse_acesso') or {})):
-                if l['cnpj'] == d: linha = l; l['cnpj_fmt'] = core._format_cnpj(d); l['certificado'] = cofre.info(d) or cofre.info('escritorio'); l['cert_proprio'] = bool(cofre.info(d))
+                if l['cnpj'] == d: linha = l; l['cnpj_fmt'] = core._format_cnpj(d); l['certificado'] = cofre.info(d) or next((cofre.info(i) for i in cofre.ids_escritorio()), None); l['cert_proprio'] = bool(cofre.info(d))
         resumo = motor.estado.get('resumo') if not motor.estado.get('rodando') else None
         return pagina(request, 'buscar.html', {'empresas': empresas_lista(), 'sel': d, 'l': linha, 'tipos': situacao.TIPOS, 'tipos_busca': TIPOS_BUSCA, 'resumo': resumo, 'rodando': bool(motor.estado['rodando']), 'erro': erro, 'ok': ok, 'hoje': time.strftime('%Y-%m-%d'), 'tela': 'buscar'}, user=u)
 
@@ -1055,7 +1061,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             if de > _dt.date.today(): return RedirectResponse(_msg('/buscar', 'erro', 'A data inicial não pode ser no futuro.') + '&empresa=' + d, status_code=303)
             if ate and ate < de: return RedirectResponse(_msg('/buscar', 'erro', 'A data final não pode ser antes da inicial.') + '&empresa=' + d, status_code=303)
         if recomecar and not f.get('confirmo'): return RedirectResponse(_msg('/buscar', 'erro', 'Para buscar desde o começo, marque a confirmação: pode demorar bastante.') + '&empresa=' + d, status_code=303)
-        if not motor.certificado_para(d) and not cofre.info('escritorio'): return RedirectResponse(_msg('/buscar', 'erro', 'Esta empresa não tem certificado A1 guardado (nem o do escritório). Envie em Certificados A1.') + '&empresa=' + d, status_code=303)
+        if not motor.certificado_para(d) and not cofre.ids_escritorio(): return RedirectResponse(_msg('/buscar', 'erro', 'Esta empresa não tem certificado A1 guardado (nem o do escritório). Envie em Certificados A1.') + '&empresa=' + d, status_code=303)
         zip_formato = (str(f.get('zip_formato') or 'organizado') if str(f.get('zip_auto') or '') == '1' else None)
         if zip_formato not in (None, 'organizado', 'dominio'): zip_formato = 'organizado'
         if not agendador.disparar(only=[d], manual=True, tipos=tipos, recomecar=recomecar, de=de, ate=ate, zip_formato=zip_formato): return RedirectResponse(_msg('/buscar', 'erro', 'Já existe uma busca em andamento. Espere terminar ou cancele.') + '&empresa=' + d, status_code=303)

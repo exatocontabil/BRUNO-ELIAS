@@ -24,7 +24,7 @@ def _digitos(x): return re.sub(r'\D', '', str(x or ''))
 
 def _id_valido(chave):
     d = _digitos(chave)
-    if str(chave) == 'escritorio': return 'escritorio'
+    if re.fullmatch(r'escritorio(-\d{1,3})?', str(chave)): return str(chave)          # o certificado de cada contador do escritório: escritorio, escritorio-2, escritorio-3...
     if len(d) == 14: return d
     raise CofreErro('Informe o CNPJ da empresa (14 dígitos) ou "escritório".')
 
@@ -179,6 +179,23 @@ class Cofre:
     def info(self, chave):
         try: return json.loads(self._arq(chave, 'json').read_text(encoding='utf-8'))
         except Exception: return None
+
+    def ids_escritorio(self):
+        """Os certificados de contador guardados (escritorio, escritorio-2...), em ordem."""
+        def ordem(i): return 1 if i == 'escritorio' else int(i.rsplit('-', 1)[1])
+        return sorted((p.stem for p in self.pasta.glob('escritorio*.json') if re.fullmatch(r'escritorio(-\d{1,3})?', p.stem)), key=ordem)
+
+    def vaga_escritorio(self, titular):
+        """Onde guardar o certificado de um contador: no lugar do que já é da MESMA pessoa (renovação; pelo CPF do certificado, ou pelo nome) ou na próxima vaga livre."""
+        def pessoa(t):
+            t = str(t or ''); m = re.search(r'(\d{11})\b', t)
+            return m.group(1) if m else t.strip().casefold()
+        if titular:
+            for i in self.ids_escritorio():
+                if pessoa((self.info(i) or {}).get('titular')) == pessoa(titular): return i
+        usados = set(self.ids_escritorio()); n = 1
+        while ('escritorio' if n == 1 else f'escritorio-{n}') in usados: n += 1
+        return 'escritorio' if n == 1 else f'escritorio-{n}'
 
     def listar(self):
         out = []

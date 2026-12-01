@@ -118,13 +118,26 @@ class Motor:
         except Exception: return 0
 
     # ------------------------------------------------------------ certificado de cada empresa
-    def certificado_para(self, cnpj):
-        """Qual A1 do cofre usar: o da própria empresa; se não há, o do escritório (procuração). None se nenhum."""
-        d = _d(cnpj)
-        for cid in (d, ESCRITORIO):
+    def certificados_para(self, cnpj):
+        """Quais A1 do cofre tentar, em ordem: o da própria empresa; depois os dos contadores (escritório), começando pelo que já funcionou para esta empresa. Só os que não venceram."""
+        d = _d(cnpj); hoje = datetime.now().date().isoformat(); lembrado = (self.cfg.get('cert_escritorio_por_empresa') or {}).get(d)
+        esc = list(self.cofre.ids_escritorio())
+        if lembrado in esc: esc.remove(lembrado); esc.insert(0, lembrado)
+        out = []
+        for cid in [d] + esc:
             info = self.cofre.info(cid)
-            if info and not info.get('vencido') and info.get('validade', '9999') >= datetime.now().date().isoformat(): return cid
-        return None
+            if info and not info.get('vencido') and info.get('validade', '9999') >= hoje: out.append(cid)
+        return out
+
+    def certificado_para(self, cnpj):
+        """Qual A1 do cofre usar primeiro: o da própria empresa; se não há, o de um contador (procuração). None se nenhum."""
+        c = self.certificados_para(cnpj); return c[0] if c else None
+
+    def lembrar_certificado(self, cnpj, cid):
+        """Guarda qual certificado de contador funcionou para a empresa (a próxima busca começa por ele)."""
+        if not str(cid).startswith('escritorio'): return
+        m = self.cfg.setdefault('cert_escritorio_por_empresa', {})
+        if m.get(_d(cnpj)) != cid: m[_d(cnpj)] = cid; self.salvar_cfg()
 
     # ------------------------------------------------------------ NF-e, NFC-e e CT-e (espelha _run_sync_all)
     def buscar_xml(self, cnpj, thumb, familias=None, recomecar=False):
@@ -261,6 +274,7 @@ class Motor:
                 except Exception: pass
             novos += int(res.get('new_count') or 0); dup += int(res.get('duplicate_count') or 0)
         adiado = any(bool((r or {}).get('deferred_actor')) for r in results.values()) and not any((not (r or {}).get('ok')) and not (r or {}).get('deferred_actor') for r in results.values())
+        codigos = []
         for fam in FAMILIAS_XML:
             rr = results.get(fam)
             if rr is None: continue
@@ -272,7 +286,7 @@ class Motor:
             elif cancel: cod = 'cancelada_pelo_usuario'
             else: cod = self.motivos.classificar(texto, cst)
             detalhe_cod = (f'cStat {cst}: ' if cst else '') + ((re.sub(r'\s+', ' ', str(info.get('motivo') or '')).strip() or texto) if cod in ('ok', 'sem_novas', 'janela') else texto)
-            self.ocorrencia(cnpj, fam, cod, detalhe_cod); self.and_final(fam, cod, novos=int(rr.get('new_count') or 0), detalhe=detalhe_cod)
+            codigos.append(cod); self.ocorrencia(cnpj, fam, cod, detalhe_cod); self.and_final(fam, cod, novos=int(rr.get('new_count') or 0), detalhe=detalhe_cod)
             if rr.get('ok'):
                 try:
                     n = len(core.db_canceladas_sem_evento(cnpj, fam))
@@ -284,7 +298,7 @@ class Motor:
                                 error_text='Cancelado' if cancel else ('' if todos_ok or adiado else 'Uma ou mais fontes não foram concluídas.'))
         except Exception: pass
         self.salvar_cfg()
-        return {'ok': todos_ok, 'estado': estado, 'novos': novos, 'duplicados': dup, 'adiado': adiado, 'results': results}
+        return {'ok': todos_ok, 'estado': estado, 'novos': novos, 'duplicados': dup, 'adiado': adiado, 'results': results, 'vinculo': bool(codigos) and all(c == 'vinculo_pendente' for c in codigos)}          # vinculo: a SEFAZ disse que este certificado não é o contador desta empresa
 
     # ------------------------------------------------------------ NFS-e (espelha _nfse_run_all)
     def cursor_nfse(self, cnpj):
@@ -352,18 +366,30 @@ class Motor:
                     for t in tipos: self.and_final(t, 'sem_a1')
                     continue
                 try:
-                    with self.cofre.usar(cid) as thumb:
-                        if fam_xml:
-                            r = self.buscar_xml(cnpj, thumb, fam_xml, recomecar)
-                            resumo['xml_ok' if r['ok'] or r['adiado'] else 'xml_obs'] += 1; resumo['xml_novos'] += r['novos']
+                    def resto(thumb, cid_):
                         if fam_xml and not manual and self.manif_cfg()['auto'].get(cnpj) and not self.cancelado():          # só as empresas ligadas de propósito: a próxima busca traz o XML completo
                             try: m = self.manifestar(cnpj, limite=100, por='automático'); resumo['manifestadas'] = resumo.get('manifestadas', 0) + m['registradas']
                             except Exception: pass
                         if quer_nfse and not self.cancelado():
-                            modo = self.proc.modo_para(self._doc_do_certificado(cid), cnpj) if cid == ESCRITORIO else 'proprio'
+                            modo = self.proc.modo_para(self._doc_do_certificado(cid_), cnpj) if str(cid_).startswith(ESCRITORIO) else 'proprio'
                             if modo != 'procuracao' or not self.proc.ligada(self.cfg) or self.proc.tentar_agora(self.cfg, cnpj, manual=manual):
                                 n = self.buscar_nfse(cnpj, thumb, modo, recomecar); resumo['nfse_novos'] += n.get('novos', 0)
                                 if not n['ok'] and not (modo == 'procuracao' and not manual): resumo['nfse_problemas'] += 1
+                    outros = [x for x in self.certificados_para(cnpj) if x != cid and x.startswith(ESCRITORIO)]          # outros contadores: se a SEFAZ disser que este não é o contador da empresa, tenta o próximo
+                    alternativo = None
+                    with self.cofre.usar(cid) as thumb:
+                        if fam_xml:
+                            r = self.buscar_xml(cnpj, thumb, fam_xml, recomecar)
+                            if r.get('vinculo') and str(cid).startswith(ESCRITORIO) and outros and not self.cancelado():
+                                for alt in outros:
+                                    if self.cancelado(): break
+                                    with self.cofre.usar(alt) as th2:
+                                        r2 = self.buscar_xml(cnpj, th2, fam_xml, recomecar)
+                                        if not r2.get('vinculo'):
+                                            r = r2; alternativo = alt; self.lembrar_certificado(cnpj, alt); resto(th2, alt); break
+                            elif r.get('ok') or not r.get('vinculo'): self.lembrar_certificado(cnpj, cid)
+                            resumo['xml_ok' if r['ok'] or r['adiado'] else 'xml_obs'] += 1; resumo['xml_novos'] += r['novos']
+                        if alternativo is None: resto(thumb, cid)
                     if zip_formato and manual and not self.cancelado(): self._zip_das_novas(cnpj, tipos, zip_formato)
                 except CofreErro as exc:
                     self.ocorrencia(cnpj, tipos, 'sem_a1', str(exc)); resumo['sem_certificado'] += 1

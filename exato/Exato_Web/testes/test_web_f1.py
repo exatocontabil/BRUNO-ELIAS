@@ -90,8 +90,16 @@ CN2 = '45723174000110'; PFX2 = gerar_a1(CN2, 'senha2', nome='OUTRA EMPRESA LTDA'
 r = c.post('/certificados', data={'empresa': '', 'senha': 'senha2', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX2, 'application/x-pkcs12')}); assert 'ok=' in r.headers['location'] and 'empresa' in r.headers['location'].lower() and cofre.info(CN2), r.headers['location']
 PFX_CPF = gerar_a1('08456890960', 'senha3', nome='CONTADOR FULANO')          # 11 dígitos: pessoa, não empresa
 r = c.post('/certificados', data={'empresa': '', 'senha': 'senha3', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF, 'application/x-pkcs12')}); assert 'ok=' in r.headers['location'] and 'escrit' in r.headers['location'].lower() and cofre.info('escritorio'), r.headers['location']
-PFX_CPF2 = gerar_a1('08456890960', 'senha4', nome='CONTADOR NOVO')
-r = c.post('/certificados', data={'empresa': '', 'senha': 'senha4', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF2, 'application/x-pkcs12')}); assert 'substituiu' in r.headers['location'].lower() or 'substituiu' in __import__('urllib.parse', fromlist=['unquote']).unquote_plus(r.headers['location']).lower(), r.headers['location']
+PFX_CPF2 = gerar_a1('08456890960', 'senha4', nome='CONTADOR NOVO')          # mesma pessoa (mesmo CPF): renova a vaga
+r = c.post('/certificados', data={'empresa': '', 'senha': 'senha4', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF2, 'application/x-pkcs12')}); assert 'renovou' in __import__('urllib.parse', fromlist=['unquote']).unquote_plus(r.headers['location']).lower() and cofre.ids_escritorio() == ['escritorio'], r.headers['location']
+PFX_CONT2 = gerar_a1('11144477735', 'senha5', nome='SEGUNDA CONTADORA')          # outra pessoa: vaga nova, a primeira continua guardada
+r = c.post('/certificados', data={'empresa': '', 'senha': 'senha5', 'csrf': tk}, files={'arquivo': ('a2.pfx', PFX_CONT2, 'application/x-pkcs12')}); assert 'ok=' in r.headers['location'] and cofre.ids_escritorio() == ['escritorio', 'escritorio-2'], (r.headers['location'], cofre.ids_escritorio())
+PFX_CONT3 = gerar_a1('52998224725', 'senha6', nome='TERCEIRO CONTADOR')
+r = c.post('/certificados', data={'empresa': 'escritorio', 'senha': 'senha6', 'csrf': tk}, files={'arquivo': ('a3.pfx', PFX_CONT3, 'application/x-pkcs12')}); assert cofre.ids_escritorio() == ['escritorio', 'escritorio-2', 'escritorio-3']          # escolhendo "contador" à mão também entra numa vaga nova
+pg = c.get('/certificados').text; assert 'Segunda Contadora' in pg.title() or 'SEGUNDA CONTADORA' in pg.upper() and 'Terceiro Contador' in pg.title()
+r = c.post('/certificados/remover', data={'empresa': 'escritorio-2', 'csrf': tk}); assert cofre.ids_escritorio() == ['escritorio', 'escritorio-3']          # remover um não mexe nos outros
+PFX_CONT4 = gerar_a1('11144477735', 'senha7', nome='SEGUNDA CONTADORA')
+c.post('/certificados', data={'empresa': '', 'senha': 'senha7', 'csrf': tk}, files={'arquivo': ('a4.pfx', PFX_CONT4, 'application/x-pkcs12')}); assert cofre.ids_escritorio() == ['escritorio', 'escritorio-2', 'escritorio-3']          # a vaga livre é reaproveitada
 r = c.post('/certificados', data={'empresa': '', 'senha': 'errada', 'csrf': tk}, files={'arquivo': ('a1.pfx', PFX_CPF, 'application/x-pkcs12')}); assert 'erro=' in r.headers['location']
 assert 'Descobrir sozinho' in c.get('/certificados').text
 assert 'Guardado' in c.get('/empresas').text
