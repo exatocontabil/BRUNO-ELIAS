@@ -360,9 +360,10 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         return pagina(request, 'situacao.html', {'backup_aviso': (backup.aviso(motor.cfg) if u.get('role') == 'admin' else ''), 'linhas': linhas, 'totais': situacao.totais(linhas), 'tipos': situacao.TIPOS, 'tela': 'situacao', 'rodando': bool(motor.estado['rodando']), 'auto': agendador.ligado(), 'proxima': agendador.proxima()}, user=u)
 
     @app.get('/documentos', response_class=HTMLResponse)
-    def documentos(request: Request, empresa: str = '', tipo: str = '', mov: str = '', q: str = '', desde: str = ''):
+    def documentos(request: Request, empresa: str = '', tipo: str = '', mov: str = '', q: str = '', desde: str = '', de: str = '', ate: str = ''):
         u, r = exigir(request)
         if r: return r
+        de = de if re.fullmatch(r'\d{4}-\d{2}-\d{2}', de or '') else ''; ate = ate if re.fullmatch(r'\d{4}-\d{2}-\d{2}', ate or '') else ''          # período (data da nota): só datas válidas
         if re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}', desde or ''):          # "as notas novas desta busca": guardadas a partir de um instante
             d14 = re.sub(r'\D', '', empresa); con = sqlite3.connect(str(core.DB_PATH), timeout=30); con.row_factory = sqlite3.Row
             try:
@@ -373,11 +374,11 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
                 rows = [dict(x) for x in con.execute(sql + ' ORDER BY d.issued_at DESC LIMIT 300', args)]
             finally: con.close()
         else:
-            desde = ''; rows = core.db_list_documents(cnpj=empresa, family=tipo, direction=mov, query=q, limit=300, with_xml=False)
+            desde = ''; rows = core.db_list_documents(cnpj=empresa, family=tipo, direction=mov, query=q, limit=300, date_from=de, date_to=ate, with_xml=False)
             rows = [x for x in rows if x.get('status') != 'Evento']
         docs = [{'id': x['doc_id'], 'tipo': ROTULOS_TIPO.get(str(x.get('family') or '').lower(), x.get('doc_type') or ''), 'numero': x.get('number') or '', 'empresa': x.get('company_name') or x.get('cnpj'),
                  'mov': x.get('direction') or '', 'data': str(x.get('issued_at') or '')[:10], 'valor': x.get('value') or '', 'situacao': x.get('status') or '', 'pdf': str(x.get('family') or '').lower() in ROTULOS_TIPO} for x in rows]
-        return pagina(request, 'documentos.html', {'docs': docs, 'empresas': empresas_lista(), 'f': {'empresa': empresa, 'tipo': tipo, 'mov': mov, 'q': q, 'desde': desde}, 'tela': 'documentos'}, user=u)
+        return pagina(request, 'documentos.html', {'docs': docs, 'empresas': empresas_lista(), 'f': {'empresa': empresa, 'tipo': tipo, 'mov': mov, 'q': q, 'desde': desde, 'de': de, 'ate': ate}, 'tela': 'documentos'}, user=u)
 
     @app.get('/documentos/{doc_id}/xml')
     def documento_xml(request: Request, doc_id: str):

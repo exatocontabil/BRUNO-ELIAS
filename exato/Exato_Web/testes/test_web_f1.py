@@ -92,6 +92,10 @@ con.execute("INSERT INTO documents(doc_id,cnpj,family,doc_type,direction,number,
 r = c.get('/situacao'); assert r.status_code == 200 and 'EMPRESA TESTE LTDA' in r.text and 'Ainda não buscado' in r.text and 'até ' in r.text
 r = c.get('/documentos'); assert 'NF-e' in r.text and '150.00' in r.text and '/documentos/d1/xml' in r.text
 r = c.get('/documentos?empresa=' + CN + '&tipo=nfce'); assert '/documentos/d1/xml' not in r.text
+r = c.get('/documentos?de=2026-10-01&ate=2026-10-31'); assert '/documentos/d1/xml' in r.text
+r = c.get('/documentos?de=2026-11-01'); assert '/documentos/d1/xml' not in r.text and 'name="de" value="2026-11-01"' in r.text
+r = c.get('/documentos?ate=2026-09-30'); assert '/documentos/d1/xml' not in r.text
+r = c.get('/documentos?de=lixo&ate=2026-13-99'); assert r.status_code == 200 and '/documentos/d1/xml' in r.text          # data inválida é ignorada
 r = c.get('/documentos/d1/xml'); assert r.status_code == 200 and r.content == b'<nfe>x</nfe>' and 'attachment' in r.headers['content-disposition']
 assert c.get('/documentos/nao-existe/xml').status_code == 404
 # texto inserido pelo usuário é escapado
