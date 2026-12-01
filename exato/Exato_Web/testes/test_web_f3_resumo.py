@@ -52,6 +52,7 @@ pg = cl.get('/resumo/previa').text; assert 'PADARIA' in pg and 'para conferir' i
 r = cl.post('/resumo/salvar', data={'destino': 'invalido', 'ligar': '1', 'csrf': tk}); assert 'erro=' in r.headers['location']
 r = cl.post('/resumo/salvar', data={'destino': 'novo@escritorio.com.br', 'ligar': '1', 'csrf': tk}); assert 'ok=' in r.headers['location'] and motor.resumo_cfg()['destino'] == 'novo@escritorio.com.br' and motor.resumo_cfg()['ativo']
 r = cl.post('/resumo/salvar', data={'destino': 'novo@escritorio.com.br', 'csrf': 'falso'}); assert 'erro=' in r.headers['location']
-n = len(SMTP.enviados); r = cl.post('/resumo/enviar', data={'csrf': tk}); assert 'ok=' in r.headers['location'] and len(SMTP.enviados) == n + 1 and SMTP.enviados[-1]['To'] == 'novo@escritorio.com.br'
+n = len(SMTP.enviados); from _seguir_tarefa import seguir
+r = cl.post('/resumo/enviar', data={'csrf': tk}); assert 'ok=' in seguir(cl, r) and len(SMTP.enviados) == n + 1 and SMTP.enviados[-1]['To'] == 'novo@escritorio.com.br'
 cl.post('/resumo/salvar', data={'destino': 'novo@escritorio.com.br', 'csrf': tk}); assert not motor.resumo_cfg()['ativo']
 print('Exato Web fase 3 (resumo diário): OK')

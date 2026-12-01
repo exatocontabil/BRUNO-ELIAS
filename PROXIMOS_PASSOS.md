@@ -435,3 +435,4 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 
 ## 2026-12-01 — Filtro por data em Documentos fiscais (pedido do usuário)
 - Campos "De" e "Até" (data da nota) na tela Documentos; o botão "Baixar ZIP deste filtro" leva o período junto. Data inválida é ignorada.
+- Pedidos demorados em segundo plano (mesmo padrão da auditoria): "Conferir agora" (atualização), teste do e-mail do Box-e e envio do resumo agora respondem na hora (`/tarefa/<id>`). Ainda síncrono: conferência de NFS-e (GET /nfse com período). Pedir ao usuário qual clique cai, se continuar (telas_lentas.txt).

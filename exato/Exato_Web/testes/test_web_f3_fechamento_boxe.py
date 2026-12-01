@@ -74,7 +74,8 @@ pg = c.get('/boxe').text; assert 'NFS-e enviadas' in pg and 'Ligado' in pg
 # teste de conexão sem enviar (etapas) e e-mail de teste com falha explicada
 import web.app as _a; boxe_mod = __import__('exato_boxe')
 orig = boxe_mod.testar_conexao; boxe_mod.testar_conexao = lambda cfg, rede=None: [('Achar o servidor', True, 'smtp.exemplo.com encontrado.'), ('Usuário e senha', False, 'O servidor recusou o usuário ou a senha.')]
-r = c.post('/boxe/testar', data={'csrf': tk}); loc = r.headers['location']; assert loc.startswith('/boxe?etapas='); pg = c.get(loc).text; assert 'Achar o servidor' in pg and 'recusou o usuário ou a senha' in pg
+from _seguir_tarefa import seguir
+r = c.post('/boxe/testar', data={'csrf': tk}); assert r.headers['location'].startswith('/tarefa/'); loc = seguir(c, r); assert loc.startswith('/boxe?etapas='); pg = c.get(loc).text; assert 'Achar o servidor' in pg and 'recusou o usuário ou a senha' in pg
 boxe_mod.testar_conexao = orig
 r = c.post('/boxe/ativar', data={'ligar': '0', 'csrf': tk}); assert not motor.boxe_cfg()['ativo'] and motor.enviar_boxe()['motivo'] == 'desligado'
 # a rodada também fecha/envia (ordem: copia, Box-e, fecha)

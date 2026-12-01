@@ -770,9 +770,13 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         u, r = _so_admin(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/atualizacao', status_code=303)
-        info = atualizacao.consultar(); atualizacao.guardar_consulta(motor.cfg, info); motor.salvar_cfg(); log(u, 'ATUALIZACAO_CONSULTA', info.get('versao') or info.get('erro', ''))
-        if not info['ok']: return RedirectResponse(_msg('/atualizacao', 'erro', info['erro']), status_code=303)
-        return RedirectResponse(_msg('/atualizacao', 'ok', f"Há uma versão nova: {info['versao']}." if info['nova'] else 'O Exato já está na versão mais nova.'), status_code=303)
+        def trabalho(avisar):
+            avisar('Perguntando se há versão nova...')
+            info = atualizacao.consultar(); atualizacao.guardar_consulta(motor.cfg, info); motor.salvar_cfg(); log(u, 'ATUALIZACAO_CONSULTA', info.get('versao') or info.get('erro', ''))
+            if not info['ok']: return _msg('/atualizacao', 'erro', info['erro'])
+            return _msg('/atualizacao', 'ok', f"Há uma versão nova: {info['versao']}." if info['nova'] else 'O Exato já está na versão mais nova.')
+        tid = tarefas.iniciar('Conferindo se há versão nova', trabalho, u['id'], voltar='/atualizacao', chave='atualizacao-consulta')          # responde na hora (a internet do escritório pode demorar)
+        return RedirectResponse('/tarefa/' + tid if tid else '/atualizacao', status_code=303)
 
     @app.post('/atualizacao/baixar', response_class=HTMLResponse)
     def atualizacao_baixar(request: Request, senha: str = Form(''), entendi: str = Form(''), csrf: str = Form('')):
@@ -1328,14 +1332,18 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/boxe', status_code=303)
         import json as _j
-        cfg_ = motor.boxe_cfg_envio()
-        if enviar:
-            try: await run_in_threadpool(boxe.enviar_teste, cfg_)
-            except Exception as e: return RedirectResponse(_msg('/boxe', 'erro', boxe.erro_amigavel(e)), status_code=303)
-            return RedirectResponse(_msg('/boxe', 'ok', 'E-mail de teste enviado para ' + str(cfg_.get('remetente')) + '.'), status_code=303)
-        etapas = await run_in_threadpool(boxe.testar_conexao, cfg_)
         from urllib.parse import quote
-        return RedirectResponse('/boxe?etapas=' + quote(_j.dumps(etapas, ensure_ascii=False)), status_code=303)
+        cfg_ = motor.boxe_cfg_envio()
+        def trabalho(avisar):
+            if enviar:
+                avisar('Enviando o e-mail de teste...')
+                try: boxe.enviar_teste(cfg_)
+                except Exception as e: return _msg('/boxe', 'erro', boxe.erro_amigavel(e))
+                return _msg('/boxe', 'ok', 'E-mail de teste enviado para ' + str(cfg_.get('remetente')) + '.')
+            avisar('Testando a conexão do e-mail...')
+            return '/boxe?etapas=' + quote(_j.dumps(boxe.testar_conexao(cfg_), ensure_ascii=False))
+        tid = tarefas.iniciar('Testando o e-mail do Box-e', trabalho, u['id'], voltar='/boxe', chave='boxe-teste')          # responde na hora (servidor de e-mail lento não derruba a página)
+        return RedirectResponse('/tarefa/' + tid if tid else '/boxe', status_code=303)
 
     # ------------------------------------------------------------ resumo diário
     @app.get('/resumo/previa', response_class=HTMLResponse)
@@ -1360,10 +1368,14 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         u, r = exigir(request)
         if r: return r
         if not csrf_ok(request, csrf): return RedirectResponse('/boxe', status_code=303)
-        res = await run_in_threadpool(motor.enviar_resumo, True)
-        if res['enviado']: return RedirectResponse(_msg('/boxe', 'ok', 'Resumo enviado para ' + str(motor.resumo_cfg().get('destino')) + '.'), status_code=303)
-        msg = {'sem_destino': 'Informe o e-mail que vai receber o resumo e clique em Guardar.', 'sem_email': 'Configure primeiro o e-mail de envio (servidor, usuário e senha).'}.get(res['motivo'], res.get('erro') or 'Não consegui enviar agora.')
-        return RedirectResponse(_msg('/boxe', 'erro', msg), status_code=303)
+        def trabalho(avisar):
+            avisar('Montando e enviando o resumo...')
+            res = motor.enviar_resumo(True)
+            if res['enviado']: return _msg('/boxe', 'ok', 'Resumo enviado para ' + str(motor.resumo_cfg().get('destino')) + '.')
+            msg = {'sem_destino': 'Informe o e-mail que vai receber o resumo e clique em Guardar.', 'sem_email': 'Configure primeiro o e-mail de envio (servidor, usuário e senha).'}.get(res['motivo'], res.get('erro') or 'Não consegui enviar agora.')
+            return _msg('/boxe', 'erro', msg)
+        tid = tarefas.iniciar('Enviando o resumo por e-mail', trabalho, u['id'], voltar='/boxe', chave='resumo-envio')
+        return RedirectResponse('/tarefa/' + tid if tid else '/boxe', status_code=303)
 
     # ------------------------------------------------------------ manifestação do destinatário
     @app.get('/manifestacao', response_class=HTMLResponse)

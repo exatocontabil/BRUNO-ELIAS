@@ -114,7 +114,8 @@ at.guardar_consulta(cfg, {'ok': False, 'erro': 'x'}); assert cfg['atualizacao'][
 # telas: usa a consulta do servidor falso
 at.raiz_instalada = lambda raiz=None: raiz_fake; at.versao_atual = lambda raiz=None: '20261124.11'
 cli = Cli(); at._http = lambda url, **kw: cli
-r = adm.post('/atualizacao/verificar', data={'csrf': tk}); assert r.status_code == 303 and 'versão+nova' in r.headers['location'].replace('%20', '+') or 'nova' in r.headers['location']
+from _seguir_tarefa import seguir
+r = adm.post('/atualizacao/verificar', data={'csrf': tk}); assert r.status_code == 303 and r.headers['location'].startswith('/tarefa/'); _loc = seguir(adm, r); assert 'versão+nova' in _loc.replace('%20', '+') or 'nova' in _loc
 t = adm.get('/atualizacao').text; assert 'Há uma versão nova: 20261125.20' in t and 'Melhorias.' in t and 'action="/atualizacao/baixar"' in t
 assert 'selo-novo' in adm.get('/situacao').text and 'selo-novo' not in mar.get('/situacao').text           # o aviso "Nova" só para administrador
 rodou.clear()
