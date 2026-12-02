@@ -81,7 +81,7 @@ def copiar_python(destino):
 def conferir_python(py, app):
     """Roda o Python copiado: ele precisa abrir o site e o Tk. Falha cedo, antes de gerar o instalador."""
     env = dict(os.environ, EXATO_WEB_DADOS=tempfile.mkdtemp(prefix='exato_conf_'), EXATO_WEB_HTTPS='0')
-    r = subprocess.run([str(py / 'python.exe'), '-c', 'import tkinter, fastapi, uvicorn, jinja2, multipart, cryptography, httpx, reportlab, PIL, segno; import web.app; print("ok")'], cwd=str(app), env=env, capture_output=True, text=True)
+    r = subprocess.run([str(py / 'python.exe'), '-c', 'import tkinter, fastapi, uvicorn, jinja2, multipart, cryptography, httpx, reportlab, PIL, segno, pypdfium2; import web.app; print("ok")'], cwd=str(app), env=env, capture_output=True, text=True)
     if r.returncode != 0 or 'ok' not in r.stdout: raise SystemExit('O Python copiado não consegue abrir o Exato:\n' + (r.stderr or r.stdout)[-1500:])
 
 

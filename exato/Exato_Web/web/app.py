@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
+from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, auditoria_dominio as add, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
 from .agendador import Agendador
 from .busca import Motor
 from .cofre import Cofre, CofreErro, carregar_chave_mestra, ler_pfx
@@ -1200,7 +1200,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         hoje = time.localtime(); ini_mes = time.mktime((hoje.tm_year, hoje.tm_mon, 1, 0, 0, 0, 0, 0, -1)) - 86400
         ant = time.localtime(ini_mes); import calendar
         ini = f'{ant.tm_year}-{ant.tm_mon:02d}-01'; fim = f'{ant.tm_year}-{ant.tm_mon:02d}-{calendar.monthrange(ant.tm_year, ant.tm_mon)[1]:02d}'
-        return pagina(request, 'auditoria.html', {'empresas': empresas_lista(), 'hist': aud.historico(60, empresa), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'auditoria'}, user=u)
+        return pagina(request, 'auditoria.html', {'empresas': empresas_lista(), 'hist': aud.historico(60, empresa), 'hist_dominio': add.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'auditoria'}, user=u)
 
     @app.post('/auditoria')
     def auditoria_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''), movimento: str = Form(''),
@@ -1231,6 +1231,78 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             entregue = True; return RedirectResponse('/tarefa/' + tid, status_code=303)          # responde na hora: a página de andamento acompanha
         finally:
             if not entregue: shutil.rmtree(tmp, ignore_errors=True)
+
+    # ------------------------------------------------------------ auditoria com a Domínio (notas lançadas, em PDF)
+    @app.post('/auditoria-dominio')
+    def auditoria_dominio_enviar(request: Request, empresa: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''), csrf: str = Form(''), arquivos: list[UploadFile] = File(default=[])):
+        u, r = exigir(request)
+        if r: return r
+        def erro(msg): return RedirectResponse(_msg('/auditoria', 'erro', msg) + '#dominio', status_code=303)
+        if not csrf_ok(request, csrf): return erro('A página expirou. Tente de novo.')
+        arqs = [a for a in (arquivos or []) if a and a.filename]
+        if not arqs or len(arqs) > 2: return erro('Anexe 1 ou 2 PDFs do relatório da Domínio (um de entradas e/ou um de saídas).')
+        import tempfile, shutil
+        tmp = Path(tempfile.mkdtemp(prefix='exato_add_', dir=str(config.DADOS))); entregue = False
+        try:
+            caminhos = []
+            for i, a in enumerate(arqs, 1):
+                if not str(a.filename).lower().endswith('.pdf'): return erro(f'"{a.filename}" não é um PDF.')
+                dados = a.file.read(60 * 1024 * 1024 + 1)
+                if len(dados) > 60 * 1024 * 1024: return erro(f'"{a.filename}" é grande demais.')
+                pth = tmp / f'dominio_{i}.pdf'; pth.write_bytes(dados); caminhos.append(pth)
+            fams = [f for f, v in (('nfe', tipo_nfe), ('nfce', tipo_nfce)) if v]; email = u.get('email', '')
+            def trabalho(avisar):
+                try:
+                    res = add.auditar(empresa, caminhos, fams, email, progresso=avisar)
+                    log(u, 'AUDITORIA_DOMINIO_FEITA', f"{res['id']} {res['status']}"); return '/auditoria-dominio/' + res['id']
+                except add.AuditoriaDominioErro as e: raise tf.TarefaErro(str(e), '/auditoria')
+                finally: shutil.rmtree(tmp, ignore_errors=True)
+            tid = tarefas.iniciar('Comparando com a Domínio', trabalho, u['id'], voltar='/auditoria', chave='auditoria-dominio:' + re.sub(r'\D', '', empresa))
+            if not tid: return erro('Já existe uma comparação dessa empresa em andamento. Espere terminar.')
+            entregue = True; return RedirectResponse('/tarefa/' + tid, status_code=303)
+        finally:
+            if not entregue: shutil.rmtree(tmp, ignore_errors=True)
+
+    @app.get('/auditoria-dominio/{aid}', response_class=HTMLResponse)
+    def auditoria_dominio_resultado(request: Request, aid: str, situacao: str = '', mov: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        res = add.ler(aid)
+        if not res: return PlainTextResponse('Comparação não encontrada.', status_code=404)
+        padrao = not situacao
+        linhas = [l for l in res['linhas'] if (l['situacao'] != 'Conferida' if padrao else l['situacao'] == situacao) and (not mov or l['mov'] == mov)]
+        movs = sorted({l['mov'] for l in res['linhas']})
+        ids = {}
+        chaves = [l['chave'] for l in linhas[:500] if l.get('chave')]
+        if chaves:
+            con = sqlite3.connect(str(core.DB_PATH), timeout=30)
+            try: ids = {k: d for k, d in con.execute("SELECT access_key, doc_id FROM documents WHERE cnpj=? AND COALESCE(status,'')<>'Evento' AND access_key IN (SELECT value FROM json_each(?))", (res['cnpj'], json.dumps(chaves)))}
+            finally: con.close()
+        return pagina(request, 'auditoria_dominio_resultado.html', {'a': res, 'linhas': linhas[:500], 'total_linhas': len(linhas), 'f_situacao': situacao, 'f_mov': mov, 'movs': movs, 'ids': ids, 'situacoes': add.SITUACOES,
+                      'cnpj_fmt': core._format_cnpj(res['cnpj']), 'nao_lancadas': len(add.chaves_nao_lancadas(res)), 'tela': 'auditoria'}, user=u)
+
+    @app.get('/auditoria-dominio/{aid}/pdf')
+    def auditoria_dominio_pdf(request: Request, aid: str):
+        u, r = exigir(request)
+        if r: return r
+        p = add.caminho_pdf(aid)
+        if not p: return PlainTextResponse('Comparação não encontrada.', status_code=404)
+        log(u, 'AUDITORIA_DOMINIO_PDF', aid)
+        return FileResponse(str(p), media_type='application/pdf', filename=f'Auditoria_Dominio_{aid}.pdf')
+
+    @app.post('/auditoria-dominio/{aid}/zip-nao-lancados')
+    def auditoria_dominio_zip(request: Request, aid: str, formato: str = Form('dominio'), csrf: str = Form('')):
+        u, r = exigir(request)
+        if r: return r
+        res = add.ler(aid)
+        if not res: return PlainTextResponse('Comparação não encontrada.', status_code=404)
+        if not csrf_ok(request, csrf): return RedirectResponse('/auditoria-dominio/' + aid, status_code=303)
+        chaves = add.chaves_nao_lancadas(res)
+        if not chaves: return RedirectResponse(_msg('/auditoria-dominio/' + aid, 'erro', 'Não há XML sem lançar nesta comparação.'), status_code=303)
+        try: j = exp.pedir(res['cnpj'], formato=formato if formato in ('organizado', 'dominio') else 'dominio', por=u.get('email', ''), chaves=chaves)
+        except exp.ExportarErro as e: return RedirectResponse(_msg('/auditoria-dominio/' + aid, 'erro', str(e)), status_code=303)
+        log(u, 'AUDITORIA_DOMINIO_ZIP', f'{aid} {len(chaves)} nota(s) {j["id"]}')
+        return RedirectResponse(_msg('/exportar', 'ok', f'Gerando o ZIP só dos {len(chaves)} XML que não foram lançados. Quando ficar pronto, o botão Baixar aparece na lista.'), status_code=303)
 
     @app.get('/tarefa/{tid}', response_class=HTMLResponse)
     def tarefa_tela(request: Request, tid: str):

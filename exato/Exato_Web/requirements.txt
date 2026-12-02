@@ -7,3 +7,4 @@ httpx>=0.28
 reportlab>=4
 pillow>=10
 segno>=1.6
+pypdfium2>=4.30
