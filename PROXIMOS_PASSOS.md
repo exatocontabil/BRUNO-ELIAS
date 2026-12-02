@@ -483,3 +483,7 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 ## 2026-12-01 — Contador de cada empresa (pedido do usuário)
 - Tela Contadores (menu; link também em Certificados A1): para cada empresa escolhe-se o contador (certificado de pessoa) responsável; filtro por nome/CNPJ e 'aplicar às da lista'; empresa com certificado próprio usa o dele. `cfg['contador_por_empresa']` {cnpj: 'escritorio-N'}.
 - Busca: com contador definido (`motor.contador_definido`), usa SÓ esse; sem escolha ('Automático'), testa os contadores um por um e lembra o que funcionou (como antes). Contador definido vencido/removido = volta ao automático. Teste: test_web_contadores.py.
+
+## 2026-12-02 — Prioridade do 'Buscar só os XML que faltam' sobre a busca automática (pergunta do usuário)
+- Antes: com a rodada (automática) em andamento, o clique era IGNORADO em silêncio (`motor.reservar()` falhava e voltava à tela sem aviso). Agora: o pedido entra numa fila de prioridade (`motor.enfileirar_prioritario`) e roda na mesma linha da rodada, entre uma empresa e a próxima (antes das que faltam); sem rodada, roda já. A tela da auditoria diz 'Na fila com prioridade...'. O painel 'N de 80' da rodada é restaurado depois. Pedido que chega no fim da rodada é drenado (`_drenar_se_ocioso`). Teste: test_web_prioridade.py.
+- Limite: espera a empresa em curso terminar (uma empresa grande pode levar minutos); não interrompe a empresa no meio.

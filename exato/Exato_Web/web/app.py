@@ -1268,7 +1268,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         log(u, 'AUDITORIA_PDF_BAIXADO', aid)
         return FileResponse(str(p), media_type='application/pdf', filename=p.name)
 
-    def _tarefa_faltantes(aid, email):
+    def _tarefa_faltantes(aid, email, liberar=True):
         """Em segundo plano: busca só os XMLs que faltam e, se achou algum, refaz a auditoria com os mesmos Excels."""
         try:
             res = aud.ler(aid); cnpj = res['cnpj']; cid = motor.certificado_para(cnpj)
@@ -1290,7 +1290,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
             except Exception: pass
             aud.atualizar(aid, busca={'em': time.strftime('%Y-%m-%dT%H:%M:%S'), 'mensagem': 'A busca não foi concluída. O detalhe foi guardado para o suporte.', 'nova': ''})
         finally:
-            motor.estado.update(rodando=False, empresa=''); motor._trava.release()
+            if liberar: motor.estado.update(rodando=False, empresa=''); motor._trava.release()          # dentro de uma rodada (fila de prioridade) quem libera é a rodada
 
     @app.post('/auditoria/{aid}/buscar-faltantes')
     def auditoria_buscar_faltantes(request: Request, aid: str, csrf: str = Form('')):
@@ -1298,9 +1298,14 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         if r: return r
         res = aud.ler(aid)
         if not res: return PlainTextResponse('Auditoria não encontrada.', status_code=404)
-        if csrf_ok(request, csrf) and res.get('faltantes') and motor.reservar():
-            motor._cancelar.clear(); log(u, 'AUDITORIA_BUSCAR_FALTANTES', aid)
-            import threading; threading.Thread(target=_tarefa_faltantes, args=(aid, u.get('email', '')), daemon=True, name='auditoria-busca').start()
+        if csrf_ok(request, csrf) and res.get('faltantes'):
+            if motor.reservar():
+                motor._cancelar.clear(); log(u, 'AUDITORIA_BUSCAR_FALTANTES', aid)
+                import threading; threading.Thread(target=_tarefa_faltantes, args=(aid, u.get('email', '')), daemon=True, name='auditoria-busca').start()
+            else:          # já há uma busca (a automática, por exemplo): este pedido passa na frente das empresas que ainda faltam e roda assim que a empresa atual terminar
+                log(u, 'AUDITORIA_BUSCAR_FALTANTES_FILA', aid)
+                aud.atualizar(aid, busca={'em': time.strftime('%Y-%m-%dT%H:%M:%S'), 'mensagem': 'Na fila com prioridade: há uma busca em andamento. Assim que ela terminar a empresa que está buscando agora, o Exato procura os XML que faltam desta auditoria, antes das outras empresas. Volte a esta tela depois.', 'nova': ''})
+                if motor.enfileirar_prioritario(lambda: _tarefa_faltantes(aid, u.get('email', ''), liberar=False)) == 'agora': pass
         return RedirectResponse('/auditoria/' + aid, status_code=303)
 
     # ------------------------------------------------------------ repositório (XMLs em arquivos) e download em ZIP

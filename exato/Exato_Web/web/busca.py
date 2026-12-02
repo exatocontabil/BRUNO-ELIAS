@@ -32,7 +32,7 @@ class Motor:
         self.core, self.cofre = core, cofre
         self.nfse_mod = nucleo.modulo('exato_nfse'); self.motivos = nucleo.modulo('exato_busca_motivos'); self.cobertura = nucleo.modulo('exato_cobertura'); self.proc = nucleo.modulo('exato_nfse_procuracao')
         self.nfse_transport = nfse_transport; self.homologacao = bool(homologacao)
-        self.cfg = core.load_config(); self._cancelar = threading.Event(); self._trava = threading.Lock(); self._trava_repo = threading.Lock(); self.estado_repo = {'copiando': False, 'ultimo': None, 'resultado': None}
+        self.cfg = core.load_config(); self._cancelar = threading.Event(); self._trava = threading.Lock(); self._trava_fila = threading.Lock(); self._fila_prior = __import__('collections').deque(); self._trava_repo = threading.Lock(); self.estado_repo = {'copiando': False, 'ultimo': None, 'resultado': None}
         self.estado_importar = {'rodando': False, 'etapa': '', 'inicio': None, 'fim': None, 'origem': '', 'linhas': [], 'erro': ''}
         self._trava_fech = threading.Lock(); self.estado_fech = {'fechando': False, 'ultimo': None, 'resultado': None}; self._trava_boxe = threading.Lock(); self._trava_resumo = threading.Lock(); self.estado_boxe = {'enviando': False, 'ultimo': None, 'resultado': None}; self.boxe_conectar = None; self.manifestador = None
         self.estado = {'rodando': False, 'empresa': '', 'indice': 0, 'total': 0, 'inicio': None, 'ultimo': None, 'resumo': None}
@@ -368,6 +368,39 @@ class Motor:
             return {'ok': False, 'erro': msg, 'novos': 0}
 
     # ------------------------------------------------------------ rodada (espelha _auto_round_*)
+    # ------------------------------------------------------------ pedidos com prioridade (ex.: "buscar só os XML que faltam" da Auditoria)
+    def enfileirar_prioritario(self, fn):
+        """Pedido do usuário que não pode esperar a rodada inteira. Sem rodada: roda já, em linha própria ('agora'). Com rodada (a automática, por exemplo): entra na fila e roda entre uma empresa e a próxima,
+        na mesma linha da rodada, ANTES das empresas que faltam ('fila'). `fn()` roda com a busca reservada e NÃO deve liberá-la."""
+        with self._trava_fila: self._fila_prior.append(fn)
+        if self.reservar():
+            threading.Thread(target=self._drenar_prioritarios_e_liberar, daemon=True, name='prioritario').start(); return 'agora'
+        return 'fila'
+
+    def _rodar_prioritarios(self):
+        while True:
+            with self._trava_fila:
+                if not self._fila_prior: return
+                fn = self._fila_prior.popleft()
+            antes = {k: self.estado.get(k) for k in ('empresa', 'indice', 'total')}          # o pedido usa o painel de andamento; ao terminar, devolve o da rodada (ex.: "3 de 80")
+            try: fn()
+            except Exception:
+                try: self.core.log_exception('Web: pedido com prioridade', sys.exc_info())
+                except Exception: pass
+            finally:
+                if self.estado.get('rodando'): self.estado.update(antes)
+
+    def _drenar_prioritarios_e_liberar(self):
+        try: self._rodar_prioritarios()
+        finally:
+            self.estado.update(rodando=False, empresa=''); self._trava.release()
+            self._drenar_se_ocioso()
+
+    def _drenar_se_ocioso(self):
+        """Pedido que entrou na fila no instante em que a rodada terminava não pode ficar esquecido."""
+        with self._trava_fila: pendente = bool(self._fila_prior)
+        if pendente and self.reservar(): threading.Thread(target=self._drenar_prioritarios_e_liberar, daemon=True, name='prioritario').start()
+
     def reservar(self):
         """Garante, já, que só uma rodada vai existir (quem pede a rodada em segundo plano reserva antes de abrir a linha de trabalho)."""
         if not self._trava.acquire(blocking=False): return False
@@ -384,6 +417,7 @@ class Motor:
             self.estado.update(rodando=True, total=len(empresas), indice=0, inicio=datetime.now().isoformat(timespec='seconds'), resumo=None)
             resumo = {'empresas': len(empresas), 'xml_ok': 0, 'xml_obs': 0, 'xml_novos': 0, 'nfse_novos': 0, 'nfse_problemas': 0, 'sem_certificado': 0, 'manual': manual}
             for i, comp in enumerate(empresas, 1):
+                self._rodar_prioritarios()          # pedido do usuário (ex.: Auditoria > buscar o que falta) passa na frente das empresas que ainda faltam
                 if self.cancelado(): break
                 cnpj = _d(comp.get('cnpj')); self.estado.update(empresa=comp.get('name') or cnpj, indice=i); self.and_iniciar(cnpj, comp.get('name') or cnpj, tipos)
                 memoria.esperar_folga(time.sleep, self.cancelado)          # memória no fim: espera um pouco antes da próxima empresa (a busca nunca fica presa: no máximo 90 s)
@@ -428,6 +462,7 @@ class Motor:
                     self.ocorrencia(cnpj, tuple(fam_xml) or ('nfse',), 'erro_desconhecido', 'erro inesperado'); resumo['xml_obs'] += 1
                     for t in tipos:
                         if self.andamento['tipos'].get(t, {}).get('estado') in ('na_fila', 'consultando'): self.and_final(t, 'erro_desconhecido', detalhe='erro inesperado')
+            self._rodar_prioritarios()
             self.reaplicar_nomes()
             if not self.cancelado():
                 self.cfg['auto_round_last'] = datetime.now().isoformat(timespec='seconds'); self.salvar_cfg()
@@ -435,7 +470,7 @@ class Motor:
             resumo['cancelada'] = self.cancelado(); self.estado.update(ultimo=datetime.now().isoformat(timespec='seconds'), resumo=resumo)
             return resumo
         finally:
-            self.and_fim(); self._plano = {'modo': 'continuar', 'volta': False, 'parcial': False, 'de': None, 'ate': None}; self.estado.update(rodando=False, empresa=''); self._trava.release()
+            self.and_fim(); self._plano = {'modo': 'continuar', 'volta': False, 'parcial': False, 'de': None, 'ate': None}; self.estado.update(rodando=False, empresa=''); self._trava.release(); self._drenar_se_ocioso()
             if locals().get('pos'): self._pos_thread = threading.Thread(target=self._pos_rodada, daemon=True, name='pos-rodada'); self._pos_thread.start()
 
     def aguardar_pos(self, limite=120):
