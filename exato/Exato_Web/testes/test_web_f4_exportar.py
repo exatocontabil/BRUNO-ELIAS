@@ -109,4 +109,12 @@ con = sqlite3.connect(str(core.DB_PATH)); con.row_factory = sqlite3.Row; mes_hoj
 docs_hoje = [dict(r) for r in con.execute("SELECT * FROM documents WHERE cnpj=? AND family='nfe' AND substr(COALESCE(NULLIF(issued_at,''),first_seen_at),1,7)=?", (CN, mes_hoje))]; con.close()
 assert any(d['status'] == 'Evento' for d in docs_hoje)          # no mês do recebimento estão as linhas de evento (com o resumo da nota 3)
 zh = fech._montar_zips(docs_hoje, CN, mes_hoje, tempfile.mkdtemp()); assert not any(b'<resEvento' in zipfile.ZipFile(p).read(n) for p in zh.values() for n in zipfile.ZipFile(p).namelist())          # resumo nunca vira arquivo do ZIP
+# ---- andamento em tempo real: ZIP sendo gerado aparece com o número e a tela acompanha sozinha (sem recarregar tudo)
+agora_ = datetime.datetime.now().isoformat(timespec='seconds')
+exp._salvar({'id': 'ab12cd34ef56ab78', 'estado': 'gerando', 'inicio': agora_, 'por': 'x@y.z', 'total': 120, 'feito': 45, 'empresa': '', 'erro': '', 'filtros': {'empresa': CN, 'de': '', 'ate': '', 'tipos': ['nfe'], 'mov': '', 'formato': 'organizado', 'desde': ''}})
+pg = cl.get('/exportar').text; assert 'data-job="ab12cd34ef56ab78"' in pg and 'data-estado="gerando"' in pg and 'Gerando • 45 de 120' in pg and '/static/exportar.js' in pg and 'sem precisar recarregar' in pg
+es = _j.loads(cl.get('/exportar/estado?jid=ab12cd34ef56ab78').content); assert es['estado'] == 'gerando' and es['feito'] == 45 and es['total'] == 120          # o que a tela consulta a cada 2 s
+js = cl.get('/static/exportar.js').text; assert '/exportar/estado?jid=' in js and 'location.reload' in js and 'data-situacao' in js
+rc = cl.get('/static/recarregar.js').text; assert '4' in rc and 'location.reload' in rc and 'getElementById' in rc          # o recarregar simples (4 s) continua valendo para Relatórios, Backup, Importar e Espaço
+(exp.pasta() / 'ab12cd34ef56ab78.json').unlink()
 print('Exato Web (exportar, eventos, PDF, editar empresa, fechamento): OK')

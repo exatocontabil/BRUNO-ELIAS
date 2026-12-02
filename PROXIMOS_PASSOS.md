@@ -487,3 +487,7 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 ## 2026-12-02 — Prioridade do 'Buscar só os XML que faltam' sobre a busca automática (pergunta do usuário)
 - Antes: com a rodada (automática) em andamento, o clique era IGNORADO em silêncio (`motor.reservar()` falhava e voltava à tela sem aviso). Agora: o pedido entra numa fila de prioridade (`motor.enfileirar_prioritario`) e roda na mesma linha da rodada, entre uma empresa e a próxima (antes das que faltam); sem rodada, roda já. A tela da auditoria diz 'Na fila com prioridade...'. O painel 'N de 80' da rodada é restaurado depois. Pedido que chega no fim da rodada é drenado (`_drenar_se_ocioso`). Teste: test_web_prioridade.py.
 - Limite: espera a empresa em curso terminar (uma empresa grande pode levar minutos); não interrompe a empresa no meio.
+
+## 2026-12-02 — ZIP em tempo real + conserto de uma falha minha (pedido do usuário)
+- Baixar XMLs (ZIP): a tela acompanha os ZIPs em geração sem recarregar tudo (`static/exportar.js`: consulta /exportar/estado a cada 2 s, mostra 'Gerando • X de Y (N%)' e recarrega UMA vez ao ficar pronto/erro). Vale para qualquer ZIP em geração (não só o primeiro da lista).
+- FALHA MINHA corrigida: no commit do aviso do Fechamento reescrevi `static/recarregar.js` (antes: recarrega em 4 s) exigindo o elemento #recarregar; as telas Relatórios, Backup, Importar, Espaço e Baixar ZIP dependiam do comportamento antigo e pararam de atualizar sozinhas. Agora o padrão sem elemento volta a ser 4 s. Teste confere o arquivo.
