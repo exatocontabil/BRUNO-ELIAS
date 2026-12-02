@@ -1,5 +1,5 @@
 """Exato Web — site do escritório. Rotas, sessão e telas. A lógica fiscal vem do código do Exato (web.nucleo); aqui só há acesso, cofre e apresentação."""
-import re, secrets, sqlite3, time
+import json, re, secrets, sqlite3, time
 from pathlib import Path
 
 from fastapi import Body, FastAPI, Form, Request, UploadFile, File
@@ -1012,7 +1012,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         p = exp.caminho_zip(jid); j = exp.ler(jid)
         if not p or not j: return PlainTextResponse('Arquivo não encontrado (ZIPs ficam disponíveis por 7 dias).', status_code=404)
         log(u, 'ZIP_BAIXADO', jid)
-        fi = j['filtros']; nome = f"Exato_XML_{fi['empresa']}_{(fi['de'] or 'inicio')}_{(fi['ate'] or 'hoje')}.zip" if not fi.get('desde') else f"Exato_XML_{fi['empresa']}_notas_novas.zip"
+        fi = j['filtros']; nome = f"Exato_XML_{fi['empresa']}_que_faltavam.zip" if fi.get('chaves') else (f"Exato_XML_{fi['empresa']}_{(fi['de'] or 'inicio')}_{(fi['ate'] or 'hoje')}.zip" if not fi.get('desde') else f"Exato_XML_{fi['empresa']}_notas_novas.zip")
         return FileResponse(str(p), media_type='application/zip', filename=nome)
 
     @app.get('/exportar/estado')
@@ -1257,7 +1257,29 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         mov = mov if mov in ('Entrada', 'Saída') else ''
         linhas = [l for l in res['linhas'] if (not situacao or l['situacao'] == situacao) and (not mov or l.get('mov') == mov)]
         por_mov = {m: sum(1 for l in res['linhas'] if l.get('mov') == m) for m in ('Entrada', 'Saída')}          # auditorias antigas não têm o movimento: o filtro só aparece quando há
-        return pagina(request, 'auditoria_resultado.html', {'a': res, 'rodando': bool(motor.estado['rodando']), 'linhas': linhas[:600], 'total_linhas': len(linhas), 'f_situacao': situacao, 'f_mov': mov, 'por_mov': por_mov, 'cnpj_fmt': core._format_cnpj(res['cnpj']), 'tela': 'auditoria'}, user=u)
+        return pagina(request, 'auditoria_resultado.html', {'a': res, 'rodando': bool(motor.estado['rodando']), 'linhas': linhas[:600], 'total_linhas': len(linhas), 'f_situacao': situacao, 'f_mov': mov, 'por_mov': por_mov, 'chegaram': len(_faltavam_e_chegaram(res)), 'total_faltavam': len({i['chave'] for i in res.get('faltantes', [])} | set(res.get('faltaram_antes') or [])), 'cnpj_fmt': core._format_cnpj(res['cnpj']), 'tela': 'auditoria'}, user=u)
+
+    def _faltavam_e_chegaram(res):
+        """Chaves das notas que FALTAVAM nesta auditoria (ou na que ela refez) e que agora têm XML no Exato."""
+        chaves = sorted({i['chave'] for i in res.get('faltantes', []) if i.get('chave')} | set(res.get('faltaram_antes') or []))
+        if not chaves: return []
+        con = sqlite3.connect(str(core.DB_PATH), timeout=30)
+        try: return sorted(r[0] for r in con.execute("SELECT DISTINCT access_key FROM documents WHERE cnpj=? AND COALESCE(status,'')<>'Evento' AND access_key IN (SELECT value FROM json_each(?))", (res['cnpj'], json.dumps(chaves))))
+        finally: con.close()
+
+    @app.post('/auditoria/{aid}/zip-faltantes')
+    def auditoria_zip_faltantes(request: Request, aid: str, formato: str = Form('organizado'), csrf: str = Form('')):
+        u, r = exigir(request)
+        if r: return r
+        res = aud.ler(aid)
+        if not res: return PlainTextResponse('Auditoria não encontrada.', status_code=404)
+        if not csrf_ok(request, csrf): return RedirectResponse('/auditoria/' + aid, status_code=303)
+        chegaram = _faltavam_e_chegaram(res)
+        if not chegaram: return RedirectResponse(_msg('/auditoria/' + aid, 'erro', 'Nenhum dos XML que faltavam chegou ao Exato ainda.'), status_code=303)
+        try: j = exp.pedir(res['cnpj'], formato=formato if formato in ('organizado', 'dominio') else 'organizado', por=u.get('email', ''), chaves=chegaram)
+        except exp.ExportarErro as e: return RedirectResponse(_msg('/auditoria/' + aid, 'erro', str(e)), status_code=303)
+        log(u, 'AUDITORIA_ZIP_FALTANTES', f"{aid} {len(chegaram)} nota(s) {j['id']}")
+        return RedirectResponse(_msg('/exportar', 'ok', f'Gerando o ZIP só dos {len(chegaram)} XML que faltavam. Quando ficar pronto, o botão Baixar aparece na lista.'), status_code=303)
 
     @app.get('/auditoria/{aid}/pdf')
     def auditoria_pdf(request: Request, aid: str):
@@ -1285,6 +1307,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
                 try: nova = aud.auditar(cnpj, aud.excels_guardados(aid), res['tipos'], res['periodo'][0], res['periodo'][1], email, movimento=res.get('movimento', ''))['id']
                 except Exception: nova = ''
             aud.atualizar(aid, busca={'em': time.strftime('%Y-%m-%dT%H:%M:%S'), 'mensagem': ' • '.join(partes), 'nova': nova})
+            if nova: aud.atualizar(nova, faltaram_antes=sorted({i['chave'] for i in res.get('faltantes', [])} | set(res.get('faltaram_antes') or [])))          # a auditoria refeita lembra o que faltava (para o ZIP só desses XML)
         except Exception as exc:
             try: core.log_exception('Web: auditoria (buscar o que falta)', __import__('sys').exc_info())
             except Exception: pass

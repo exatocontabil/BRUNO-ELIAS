@@ -491,3 +491,6 @@ Layout refeito (inspirado em sistemas como o SIEG): menu lateral agrupado com í
 ## 2026-12-02 — ZIP em tempo real + conserto de uma falha minha (pedido do usuário)
 - Baixar XMLs (ZIP): a tela acompanha os ZIPs em geração sem recarregar tudo (`static/exportar.js`: consulta /exportar/estado a cada 2 s, mostra 'Gerando • X de Y (N%)' e recarrega UMA vez ao ficar pronto/erro). Vale para qualquer ZIP em geração (não só o primeiro da lista).
 - FALHA MINHA corrigida: no commit do aviso do Fechamento reescrevi `static/recarregar.js` (antes: recarrega em 4 s) exigindo o elemento #recarregar; as telas Relatórios, Backup, Importar, Espaço e Baixar ZIP dependiam do comportamento antigo e pararam de atualizar sozinhas. Agora o padrão sem elemento volta a ser 4 s. Teste confere o arquivo.
+
+## 2026-12-02 — ZIP só dos XML que faltavam na Auditoria (pedido do usuário)
+- Na tela da auditoria (e na refeita depois de 'Buscar só os XML que faltam'): quando alguma nota que faltava já tem XML no Exato, aparece 'Gerar ZIP só dos N XML que faltavam' (formato organizado ou Domínio). Filtro novo `chaves` em exportar (json_each) — ZIP só dessas notas; a auditoria refeita guarda `faltaram_antes` para lembrar o que faltava. Aparece na lista de ZIPs como 'XML que faltavam na auditoria'; arquivo `Exato_XML_<cnpj>_que_faltavam.zip`. Teste em test_web_f3_faltantes.py.

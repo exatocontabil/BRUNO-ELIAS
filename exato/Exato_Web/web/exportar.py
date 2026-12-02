@@ -86,6 +86,7 @@ def _filtro_sql(f):
     if f['de']: sql.append(dia + '>=?'); args.append(f['de'])
     if f['ate']: sql.append(dia + '<=?'); args.append(f['ate'])
     if f['desde']: sql.append('first_seen_at>=?'); args.append(f['desde'])
+    if f.get('chaves'): sql.append('access_key IN (SELECT value FROM json_each(?))'); args.append(json.dumps(list(f['chaves'])))          # só estas notas (ex.: os XML que faltavam na Auditoria)
     return ' AND '.join(sql), args
 
 
@@ -177,7 +178,7 @@ def _data(x):
     return x
 
 
-def pedir(empresa, de='', ate='', tipos=None, mov='', formato='organizado', desde='', por='', em_segundo_plano=True):
+def pedir(empresa, de='', ate='', tipos=None, mov='', formato='organizado', desde='', por='', em_segundo_plano=True, chaves=None):
     """Cria o trabalho e começa a gerar o ZIP. Devolve o trabalho (com o `id`). `desde`: só notas guardadas a partir desse instante (as novas de uma busca)."""
     core = nucleo.core(); d = re.sub(r'\D', '', empresa or '')
     if len(d) != 14 or not core._is_valid_cnpj(d): raise ExportarErro('Escolha a empresa.')
@@ -189,8 +190,10 @@ def pedir(empresa, de='', ate='', tipos=None, mov='', formato='organizado', desd
     if de and ate and de > ate: raise ExportarErro('A data inicial não pode ser maior que a final.')
     desde = str(desde or '').strip()
     if desde and not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}', desde): raise ExportarErro('Instante inválido.')
+    chaves = sorted({re.sub(r'\D', '', str(c)) for c in (chaves or []) if len(re.sub(r'\D', '', str(c))) == 44})
+    if chaves is not None and len(chaves) > 20000: raise ExportarErro('Chaves demais para um ZIP.')
     job = {'id': secrets.token_hex(8), 'estado': 'gerando', 'inicio': datetime.now().isoformat(timespec='seconds'), 'por': por, 'total': 0, 'feito': 0, 'empresa': '', 'erro': '',
-           'filtros': {'empresa': d, 'de': de, 'ate': ate, 'tipos': tipos, 'mov': mov, 'formato': formato, 'desde': desde}}
+           'filtros': {'empresa': d, 'de': de, 'ate': ate, 'tipos': tipos, 'mov': mov, 'formato': formato, 'desde': desde, 'chaves': chaves}}
     _salvar(job); limpar_antigos()
     if em_segundo_plano: threading.Thread(target=_executar, args=(job, job['filtros']), daemon=True, name='exportar-zip').start()
     else: _executar(job, job['filtros'])

@@ -55,6 +55,20 @@ assert any(e[0] == 'importar' for e in fake.eventos) and fake.eventos[-1][0] == 
 nova = aud.ler(r['busca']['nova']); assert nova and nova['conciliados'] == 6 and nova['sem_xml'] == 1, nova and (nova['conciliados'], nova['sem_xml'])
 obs = [l['observacao'] for l in nova['linhas'] if l['numero'] == '7'][0]; assert 'Procurei na SEFAZ' in obs, obs
 pg = c.get('/auditoria/' + res['id']).text; assert 'Busca do que faltava' in pg and 'Abrir a auditoria refeita' in pg and '/auditoria/' + nova['id'] in pg
+# ---- ZIP só dos XML que faltavam (a nota 6 chegou; a 7 não)
+pg = c.get('/auditoria/' + nova['id']).text; assert 'Gerar ZIP só dos 1 XML que faltavam' in pg and '1 de 2 nota(s) que faltavam' in pg          # a auditoria refeita lembra o que faltava
+assert 'Gerar ZIP só dos 1 XML que faltavam' in c.get('/auditoria/' + res['id']).text
+assert c.post('/auditoria/' + nova['id'] + '/zip-faltantes', data={'csrf': 'falso'}).headers['location'] == '/auditoria/' + nova['id']          # sem CSRF não gera
+r_ = c.post('/auditoria/' + nova['id'] + '/zip-faltantes', data={'csrf': tk, 'formato': 'organizado'}); assert r_.headers['location'].startswith('/exportar?ok=')
+from web import exportar as exp_; import zipfile as _z
+fim = time.time() + 20; jz = None
+while time.time() < fim:
+    jz = [j for j in exp_.recentes(5) if j['filtros'].get('chaves')]
+    if jz and jz[0]['estado'] != 'gerando': break
+    time.sleep(0.1)
+assert jz and jz[0]['estado'] == 'pronto' and jz[0]['notas'] == 1 and jz[0]['filtros']['chaves'] == [key(6)], jz and jz[0]          # só a nota 6 (não as 1 a 5, que já estavam no Exato)
+assert 'XML que faltavam na auditoria' in c.get('/exportar').text and 'que_faltavam.zip' in c.get('/exportar/' + jz[0]['id'] + '/zip').headers['content-disposition']
+with _z.ZipFile(exp_.caminho_zip(jz[0]['id'])) as zf: assert len([n for n in zf.namelist() if n.endswith('.xml')]) == 1 and any(key(6) in n for n in zf.namelist())
 # ---- sem certificado: mensagem clara, sem travar a trava de busca
 cofre.remover(CN); chamadas.clear(); c.post('/auditoria/' + nova['id'] + '/buscar-faltantes', data={'csrf': tk}); fim = time.time() + 10
 while time.time() < fim and not aud.ler(nova['id']).get('busca'): time.sleep(.05)
