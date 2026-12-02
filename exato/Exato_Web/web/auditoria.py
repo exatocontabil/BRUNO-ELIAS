@@ -98,7 +98,7 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
     for r in combined.get('display_rows') or []:
         linhas.append({'situacao': core._audit_status_label_for_row(r), 'numero': str(r.get('numero') or ''), 'data': str(r.get('data') or '')[:10], 'modelo': str(r.get('modelo') or ''),
                        'documento': str(r.get('situacao_doc') or ''), 'valor_sat': '' if r.get('valor_sat') is None else _dec(r.get('valor_sat')), 'valor_xml': '' if r.get('valor_xml') is None else _dec(r.get('valor_xml')),
-                       'observacao': str(r.get('observacao') or ''), 'mov': {'entrada': 'Entrada', 'saida': 'Saída'}.get(core._normalize_audit_direction(r.get('direction') or r.get('operacao') or r.get('direcao') or ''), '')})
+                       'observacao': str(r.get('observacao') or ''), 'serie': str(r.get('serie') or ''), 'chave': str(r.get('chave') or ''), 'mov': {'entrada': 'Entrada', 'saida': 'Saída'}.get(core._normalize_audit_direction(r.get('direction') or r.get('operacao') or r.get('direcao') or ''), '')})
     ab = nucleo.modulo('exato_auditoria_busca'); faltantes = ab.faltantes(combined.get('display_rows') or [], selected[0] if len(selected) == 1 else '')
     resumo = {'id': aid, 'cnpj': cnpj, 'empresa': nome, 'periodo': [data_ini, data_fim], 'tipos': selected, 'criada_em': agora.isoformat(timespec='seconds'), 'por': enviado_por,
               'status': ai.get('status', ''), 'titulo': ai.get('title', ''), 'mensagem': ai.get('message', ''), 'conciliados': len(combined.get('matched') or []),

@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, auditoria_dominio as add, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
+from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, auditoria_dominio as add, auditoria_completa as acp, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
 from .agendador import Agendador
 from .busca import Motor
 from .cofre import Cofre, CofreErro, carregar_chave_mestra, ler_pfx
@@ -1200,7 +1200,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         hoje = time.localtime(); ini_mes = time.mktime((hoje.tm_year, hoje.tm_mon, 1, 0, 0, 0, 0, 0, -1)) - 86400
         ant = time.localtime(ini_mes); import calendar
         ini = f'{ant.tm_year}-{ant.tm_mon:02d}-01'; fim = f'{ant.tm_year}-{ant.tm_mon:02d}-{calendar.monthrange(ant.tm_year, ant.tm_mon)[1]:02d}'
-        return pagina(request, 'auditoria.html', {'empresas': empresas_lista(), 'hist': aud.historico(60, empresa), 'hist_dominio': add.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'auditoria'}, user=u)
+        return pagina(request, 'auditoria.html', {'empresas': empresas_lista(), 'hist': aud.historico(60, empresa), 'hist_dominio': add.historico(15, re.sub(r'\D', '', empresa)), 'hist_completa': acp.historico(15, re.sub(r'\D', '', empresa)), 'ok': ok, 'erro': erro, 'ini': ini, 'fim': fim, 'f_empresa': empresa, 'tela': 'auditoria'}, user=u)
 
     @app.post('/auditoria')
     def auditoria_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''), movimento: str = Form(''),
@@ -1303,6 +1303,83 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         except exp.ExportarErro as e: return RedirectResponse(_msg('/auditoria-dominio/' + aid, 'erro', str(e)), status_code=303)
         log(u, 'AUDITORIA_DOMINIO_ZIP', f'{aid} {len(chaves)} nota(s) {j["id"]}')
         return RedirectResponse(_msg('/exportar', 'ok', f'Gerando o ZIP só dos {len(chaves)} XML que não foram lançados. Quando ficar pronto, o botão Baixar aparece na lista.'), status_code=303)
+
+    # ------------------------------------------------------------ auditoria completa: SAT > Domínio > XML
+    @app.post('/auditoria-completa')
+    def auditoria_completa_enviar(request: Request, empresa: str = Form(''), de: str = Form(''), ate: str = Form(''), tipo_nfe: str = Form(''), tipo_nfce: str = Form(''), csrf: str = Form(''),
+                                  excels: list[UploadFile] = File(default=[]), pdfs: list[UploadFile] = File(default=[])):
+        u, r = exigir(request)
+        if r: return r
+        def erro(msg): return RedirectResponse(_msg('/auditoria', 'erro', msg) + '#completa', status_code=303)
+        if not csrf_ok(request, csrf): return erro('A página expirou. Tente de novo.')
+        xs = [a for a in (excels or []) if a and a.filename]; ps = [a for a in (pdfs or []) if a and a.filename]
+        if not xs or len(xs) > aud.MAX_ARQUIVOS: return erro(f'Envie de 1 a {aud.MAX_ARQUIVOS} arquivos Excel (.xlsx) do SAT.')
+        if not ps or len(ps) > 2: return erro('Anexe 1 ou 2 PDFs da Domínio (um de entradas e/ou um de saídas).')
+        import tempfile, shutil
+        tmp = Path(tempfile.mkdtemp(prefix='exato_acp_', dir=str(config.DADOS))); entregue = False
+        try:
+            cx, cp = [], []
+            for i, a in enumerate(xs, 1):
+                if not str(a.filename).lower().endswith('.xlsx'): return erro(f'"{a.filename}" não é um Excel (.xlsx) do SAT.')
+                dados = a.file.read(aud.MAX_ARQUIVO + 1)
+                if len(dados) > aud.MAX_ARQUIVO: return erro(f'"{a.filename}" é grande demais.')
+                pth = tmp / f'sat_{i}.xlsx'; pth.write_bytes(dados); cx.append(pth)
+            for i, a in enumerate(ps, 1):
+                if not str(a.filename).lower().endswith('.pdf'): return erro(f'"{a.filename}" não é um PDF.')
+                dados = a.file.read(60 * 1024 * 1024 + 1)
+                if len(dados) > 60 * 1024 * 1024: return erro(f'"{a.filename}" é grande demais.')
+                pth = tmp / f'dominio_{i}.pdf'; pth.write_bytes(dados); cp.append(pth)
+            fams = [f for f, v in (('nfe', tipo_nfe), ('nfce', tipo_nfce)) if v]; email = u.get('email', '')
+            def trabalho(avisar):
+                try:
+                    res = acp.auditar(empresa, cx, cp, fams, de, ate, email, progresso=avisar)
+                    log(u, 'AUDITORIA_COMPLETA_FEITA', f"{res['id']} {res['status']}"); return '/auditoria-completa/' + res['id']
+                except acp.AuditoriaCompletaErro as e: raise tf.TarefaErro(str(e), '/auditoria')
+                finally: shutil.rmtree(tmp, ignore_errors=True)
+            tid = tarefas.iniciar('Auditoria completa (SAT, Domínio e XML)', trabalho, u['id'], voltar='/auditoria', chave='auditoria-completa:' + re.sub(r'\D', '', empresa))
+            if not tid: return erro('Já existe uma auditoria completa dessa empresa em andamento. Espere terminar.')
+            entregue = True; return RedirectResponse('/tarefa/' + tid, status_code=303)
+        finally:
+            if not entregue: shutil.rmtree(tmp, ignore_errors=True)
+
+    @app.get('/auditoria-completa/{aid}', response_class=HTMLResponse)
+    def auditoria_completa_resultado(request: Request, aid: str, situacao: str = '', mov: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        res = acp.ler(aid)
+        if not res: return PlainTextResponse('Auditoria não encontrada.', status_code=404)
+        linhas = [l for l in res['linhas'] if (l['situacao'] != 'Tudo certo' if not situacao else l['situacao'] == situacao) and (not mov or l['mov'] == mov)]
+        movs = sorted({l['mov'] for l in res['linhas'] if l['mov']}); ids = {}
+        ch = [l['chave'] for l in linhas[:500] if l.get('chave')]
+        if ch:
+            con = sqlite3.connect(str(core.DB_PATH), timeout=30)
+            try: ids = {k: d for k, d in con.execute("SELECT access_key, doc_id FROM documents WHERE cnpj=? AND COALESCE(status,'')<>'Evento' AND access_key IN (SELECT value FROM json_each(?))", (res['cnpj'], json.dumps(ch)))}
+            finally: con.close()
+        return pagina(request, 'auditoria_completa_resultado.html', {'a': res, 'linhas': linhas[:500], 'total_linhas': len(linhas), 'f_situacao': situacao, 'f_mov': mov, 'movs': movs, 'ids': ids, 'situacoes': acp.SITUACOES, 'explica': acp.EXPLICA,
+                      'cnpj_fmt': core._format_cnpj(res['cnpj']), 'nao_lancadas': len(acp.chaves(res, 'Não lançada na Domínio')), 'sem_xml': res['contagem']['Lançada sem XML'] + res['contagem']['Só no SAT'], 'tela': 'auditoria'}, user=u)
+
+    @app.get('/auditoria-completa/{aid}/pdf')
+    def auditoria_completa_pdf(request: Request, aid: str):
+        u, r = exigir(request)
+        if r: return r
+        p = acp.caminho_pdf(aid)
+        if not p: return PlainTextResponse('Auditoria não encontrada.', status_code=404)
+        log(u, 'AUDITORIA_COMPLETA_PDF', aid)
+        return FileResponse(str(p), media_type='application/pdf', filename=f'Auditoria_Completa_{aid}.pdf')
+
+    @app.post('/auditoria-completa/{aid}/zip-nao-lancadas')
+    def auditoria_completa_zip(request: Request, aid: str, formato: str = Form('dominio'), csrf: str = Form('')):
+        u, r = exigir(request)
+        if r: return r
+        res = acp.ler(aid)
+        if not res: return PlainTextResponse('Auditoria não encontrada.', status_code=404)
+        if not csrf_ok(request, csrf): return RedirectResponse('/auditoria-completa/' + aid, status_code=303)
+        ch = acp.chaves(res, 'Não lançada na Domínio')
+        if not ch: return RedirectResponse(_msg('/auditoria-completa/' + aid, 'erro', 'Não há nota com XML sem lançar nesta auditoria.'), status_code=303)
+        try: j = exp.pedir(res['cnpj'], formato=formato if formato in ('organizado', 'dominio') else 'dominio', por=u.get('email', ''), chaves=ch)
+        except exp.ExportarErro as e: return RedirectResponse(_msg('/auditoria-completa/' + aid, 'erro', str(e)), status_code=303)
+        log(u, 'AUDITORIA_COMPLETA_ZIP', f'{aid} {len(ch)} nota(s) {j["id"]}')
+        return RedirectResponse(_msg('/exportar', 'ok', f'Gerando o ZIP só das {len(ch)} notas que ainda não foram lançadas. Quando ficar pronto, o botão Baixar aparece na lista.'), status_code=303)
 
     @app.get('/tarefa/{tid}', response_class=HTMLResponse)
     def tarefa_tela(request: Request, tid: str):
