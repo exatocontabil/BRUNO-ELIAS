@@ -62,6 +62,7 @@ def unir(linhas_sat, linhas_dom):
         n['data'] = n['data'] or str(l.get('data') or '')[:10]; n['chave'] = n['chave'] or str(l.get('chave') or '')
     for l in linhas_dom:
         sit = l.get('situacao'); mov = _mov(l.get('mov')) or '?'
+        if sit == 'Outro tipo de nota': continue          # nota de outro tipo (ex.: NF-e num relatório de NFC-e): fora desta auditoria
         # nota sem sentido no SAT: encontra a mesma nota em qualquer sentido
         k = _k(l.get('numero'), l.get('serie')); alvo = notas.get((mov, k)) or notas.get(('?', k)) or pegar(mov, k)
         if sit != 'XML não lançado':

@@ -6,7 +6,8 @@ Para cada relatório (entrada ou saída) o resultado separa:
   Data diferente       lançada com data diferente do XML (ou o XML é de fora do período do relatório);
   Lançada sem XML      a Domínio tem a nota e o Exato não tem o XML;
   XML não lançado      o Exato tem o XML (autorizado, do período e do sentido) e a Domínio não tem a nota: nota esquecida;
-  Lançada, mas cancelada   a nota está lançada, mas o Exato sabe que foi cancelada.
+  Lançada, mas cancelada   a nota está lançada, mas o Exato sabe que foi cancelada;
+  Outro tipo de nota   o relatório da Domínio traz juntas notas de vários tipos (NF-e, NFC-e...); a nota de outro tipo não faz parte desta auditoria e NÃO é divergência.
 Só lê o banco e o PDF; nunca altera nota. O PDF enviado não é guardado (só os números lidos)."""
 import json, re, secrets, sqlite3, shutil, tempfile
 from datetime import datetime
@@ -16,7 +17,7 @@ from pathlib import Path
 from . import auditoria_direcao, config, dominio_pdf as dpdf, nucleo
 
 FAMILIAS = ('nfe', 'nfce')
-SITUACOES = ('Conferida', 'Valor diferente', 'Data diferente', 'Lançada sem XML', 'XML não lançado', 'Lançada, mas cancelada')
+SITUACOES = ('Conferida', 'Valor diferente', 'Data diferente', 'Lançada sem XML', 'XML não lançado', 'Lançada, mas cancelada', 'Outro tipo de nota')          # 'Outro tipo de nota' NÃO é divergência
 ATENCAO = ('Valor diferente', 'Data diferente', 'Lançada sem XML', 'XML não lançado', 'Lançada, mas cancelada')
 ROTULO_MOV = {'saida': 'Saída', 'entrada': 'Entrada'}
 TOLERANCIA = Decimal('0.01')
@@ -40,22 +41,24 @@ def _dec(x):
 def _chave(numero, serie): return (str(numero or '').strip().lstrip('0') or '0', str(serie or '').strip().lstrip('0') or '0')
 
 
-def comparar(rel, xml_rows, fora_do_periodo=None):
+def comparar(rel, xml_rows, fora_do_periodo=None, outro_tipo=None):
     """`rel`: relatório lido (dominio_pdf.ler_texto). `xml_rows`: linhas do Exato do mesmo sentido e período ([{numero, serie, data, valor, chave, status}]).
-    `fora_do_periodo(numero, serie)` -> linha do Exato fora do período (ou None). Devolve a lista de linhas do resultado."""
+    `fora_do_periodo(numero, serie)` -> linha do Exato fora do período (ou None). `outro_tipo(numero, serie)` -> nome do outro tipo de nota que o Exato tem com este número e série (ou None).
+    A Domínio mistura os tipos no mesmo relatório (NF-e e NFC-e são todas "saídas"): nota cujo código de ESPÉCIE nunca aparece nas notas que bateram com o tipo auditado é de OUTRO tipo, não divergência.
+    Devolve a lista de linhas do resultado."""
     mov = ROTULO_MOV[rel['tipo']]; linhas = []; por_chave = {}
     for r in xml_rows: por_chave.setdefault(_chave(r.get('numero'), r.get('serie')), []).append(r)
-    usados = set()
+    usados = set(); casadas = set(); pendentes = []          # casadas: códigos de espécie das notas que bateram com o tipo auditado
     for n in rel['notas']:
-        k = (n['numero'], n['serie']); base = {'mov': mov, 'numero': n['numero'], 'serie': n['serie'], 'data_dominio': n['emissao'] or n['data'], 'valor_dominio': str(n['valor']), 'cliente': n['cliente'], 'chave': '', 'data_xml': '', 'valor_xml': '', 'observacao': ''}
+        k = (n['numero'], n['serie']); base = {'mov': mov, 'numero': n['numero'], 'serie': n['serie'], 'data_dominio': n['emissao'] or n['data'], 'valor_dominio': str(n['valor']), 'cliente': n['cliente'], 'especie': n['especie'], 'chave': '', 'data_xml': '', 'valor_xml': '', 'observacao': ''}
         cands = por_chave.get(k) or []
         x = None
         if cands:
             x = min(cands, key=lambda r: (abs(_dec(r.get('valor')) - n['valor']), 0 if str(r.get('data'))[:10] == (n['emissao'] or n['data']) else 1)); usados.add(id(x))
         else:
             x = fora_do_periodo(n['numero'], n['serie']) if fora_do_periodo else None
-        if x is None:
-            linhas.append(dict(base, situacao='Lançada sem XML', observacao='A Domínio tem esta nota lançada, mas o Exato não tem o XML dela.')); continue
+        if x is None: pendentes.append((n, base)); continue
+        casadas.add(n['especie'])
         base.update(chave=str(x.get('chave') or ''), data_xml=str(x.get('data') or '')[:10], valor_xml=str(_dec(x.get('valor'))))
         fora = id(x) not in usados
         if str(x.get('status') or '').lower().startswith('cancel'): linhas.append(dict(base, situacao='Lançada, mas cancelada', observacao='Esta nota está cancelada, mas continua lançada na Domínio.')); continue
@@ -63,6 +66,12 @@ def comparar(rel, xml_rows, fora_do_periodo=None):
         if fora or str(x.get('data') or '')[:10] != (n['emissao'] or n['data']):
             linhas.append(dict(base, situacao='Data diferente', observacao=('O XML é de fora do período do relatório (' + str(x.get('data') or '')[:10] + ').') if fora else 'A data lançada é diferente da data do XML.')); continue
         linhas.append(dict(base, situacao='Conferida', observacao=''))
+    for n, base in pendentes:
+        if casadas and n['especie'] not in casadas:
+            linhas.append(dict(base, situacao='Outro tipo de nota', observacao=f"Nota de outro tipo (espécie {n['especie']} na Domínio), que não faz parte desta auditoria. Não é divergência.")); continue
+        nome = outro_tipo(n['numero'], n['serie']) if (outro_tipo and not casadas) else None
+        if nome: linhas.append(dict(base, situacao='Outro tipo de nota', observacao=f'Esta nota é {nome} (o Exato a tem nesse tipo), que não faz parte desta auditoria. Não é divergência.')); continue
+        linhas.append(dict(base, situacao='Lançada sem XML', observacao='A Domínio tem esta nota lançada, mas o Exato não tem o XML dela.'))
     for r in xml_rows:
         if id(r) in usados: continue
         if str(r.get('status') or '').lower().startswith('cancel'): continue          # cancelada e não lançada: está certo
@@ -108,7 +117,12 @@ def auditar(cnpj, pdfs, familias, enviado_por='', progresso=None, agora=None):
                                                               (cnpj, f, numero, serie)):
                         return {'chave': chave, 'status': st, 'valor': vl, 'data': ymd, 'numero': numero, 'serie': serie}
                 return None
-            avisar('Comparando...'); parte = comparar(rel, xml_rows, fora); linhas += parte
+            def outro(numero, serie, fams=tuple(familias)):
+                marcas = ','.join('?' * len(fams))
+                for (f,) in con.execute(f"SELECT DISTINCT family FROM documents WHERE cnpj=? AND number=? AND series=? AND COALESCE(status,'')<>'Evento' AND family NOT IN ({marcas}) LIMIT 1", (cnpj, numero, serie) + tuple(fams)):
+                    return {'nfe': 'NF-e', 'nfce': 'NFC-e', 'cte': 'CT-e', 'nfse': 'NFS-e'}.get(f, f.upper())
+                return None
+            avisar('Comparando...'); parte = comparar(rel, xml_rows, fora, outro); linhas += parte
             resumo_rel.append({'tipo': sentido, 'arquivo': rel['arquivo'], 'periodo': list(rel['periodo']), 'paginas': rel['paginas'], 'notas': len(rel['notas']), 'total_pdf': str(rel['total_contabil']),
                                'xml_no_periodo': len(xml_rows), 'familias': familias})
     finally: con.close()

@@ -31,7 +31,7 @@ def pdf_dominio(caminho, tipo, cnpj_fmt, periodo, notas, total_errado=False, tit
     for (cod, data, num, serie, cli, valor, *resto) in notas:
         if y < 40: c.showPage(); cab(); y = H - 125
         c.setFont('Helvetica', 7)
-        c.drawString(20, y, f'{cod}'); c.drawString(60, y, data); c.drawString(120, y, str(num)); c.drawString(160, y, str(serie)); c.drawString(190, y, '36'); c.drawString(220, y, '33372'); c.drawString(260, y, cli)
+        c.drawString(20, y, f'{cod}'); c.drawString(60, y, data); c.drawString(120, y, str(num)); c.drawString(160, y, str(serie)); c.drawString(190, y, str(resto[0]) if resto else '36'); c.drawString(220, y, '33372'); c.drawString(260, y, cli)
         c.drawString(430, y, '6-108'); c.drawString(470, y, '151'); c.drawString(495, y, 'SP'); v = f'{valor:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
         c.drawRightString(560, y, v); c.drawString(570, y, 'ICMS'); c.drawRightString(640, y, v); c.drawRightString(670, y, '12,00'); c.drawRightString(710, y, '1,00'); c.drawRightString(760, y, '0,00'); c.drawRightString(810, y, '0,00')
         total += Decimal(str(valor)); y -= 10

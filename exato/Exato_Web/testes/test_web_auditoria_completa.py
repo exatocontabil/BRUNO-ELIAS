@@ -32,6 +32,8 @@ assert (l['301']['sat'], l['301']['dom'], l['301']['xml']) == (True, True, True)
 assert (l['306']['sat'], l['306']['dom'], l['306']['xml']) == (False, True, True) and (l['308']['sat'], l['308']['dom'], l['308']['xml']) == (False, False, True) and 'SAT 50.00' in l['302']['observacao'] and 'Domínio 55.00' in l['302']['observacao']
 assert res['movimento'] == 'saida' and res['status'] == 'divergencia' and res['contagem']['Tudo certo'] == 1 and acp.chaves(res, 'Não lançada na Domínio') == [chave(303)] and acp.caminho_pdf(res['id'])
 assert res['sat_id'] and res['dominio_id']          # as duas auditorias de base também ficam guardadas
+# nota de OUTRO tipo no PDF da Domínio (ex.: NF-e num relatório de NFC-e) não entra na auditoria completa
+assert acp.unir([], [{'situacao': 'Outro tipo de nota', 'mov': 'Saída', 'numero': '900', 'serie': '1', 'data_dominio': '2026-11-05', 'valor_dominio': '10.00', 'cliente': 'X', 'chave': '', 'valor_xml': '', 'data_xml': ''}]) == []
 # período diferente / empresa diferente
 try: acp.auditar(CN, [xl], [pdf], ['nfe'], '2026-10-01', '2026-10-31'); assert False
 except acp.AuditoriaCompletaErro as e: assert 'período' in str(e) and 'diferente' in str(e), e

@@ -1270,7 +1270,7 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         res = add.ler(aid)
         if not res: return PlainTextResponse('Comparação não encontrada.', status_code=404)
         padrao = not situacao
-        linhas = [l for l in res['linhas'] if (l['situacao'] != 'Conferida' if padrao else l['situacao'] == situacao) and (not mov or l['mov'] == mov)]
+        linhas = [l for l in res['linhas'] if (l['situacao'] not in ('Conferida', 'Outro tipo de nota') if padrao else l['situacao'] == situacao) and (not mov or l['mov'] == mov)]
         movs = sorted({l['mov'] for l in res['linhas']})
         ids = {}
         chaves = [l['chave'] for l in linhas[:500] if l.get('chave')]

@@ -56,6 +56,28 @@ assert sit[('108', 'Saída')] == 'Data diferente' and any('fora do período' in 
 assert ('109', 'Saída') not in sit and ('201', 'Entrada') not in sit and ('109', 'Entrada') not in sit          # nota própria de ENTRADA (tpNF=0) e nota de entrada não entram na auditoria de saídas... (109 é entrada: não lançada aqui)
 assert res['contagem']['Conferida'] == 2 and res['contagem']['XML não lançado'] == 1 and res['contagem']['Lançada sem XML'] == 1 and res['status'] == 'divergencia' and not res['avisos']
 assert add.chaves_nao_lancadas(res) == [chaves[107]] and add.caminho_pdf(res['id']) and add.caminho_pdf(res['id']).read_bytes()[:4] == b'%PDF'
+# ---- o relatório da Domínio mistura NF-e e NFC-e (tudo é "saída"): auditando NFC-e, a NF-e do PDF NÃO é divergência
+con = sqlite3.connect(str(core.DB_PATH))
+for n, v in ((401, 10.00), (402, 20.00)):
+    con.execute("INSERT INTO documents(doc_id,cnpj,family,doc_type,direction,number,series,issued_at,value,status,access_key,xml,first_seen_at,last_seen_at) VALUES(?,?,'nfce','NFC-e','Saída',?,'1','2026-11-12T10:00:00',?,'Autorizado',?,?,?,?)", (f'c{n}', CN, str(n), f'{v:.2f}', f'{n:044d}', b'<x/>', agora, agora))
+xml403, k403 = nfe(403, '30.00', dia='2026-11-12')
+con.execute("INSERT INTO documents(doc_id,cnpj,family,doc_type,direction,number,series,issued_at,value,status,access_key,xml,first_seen_at,last_seen_at) VALUES('n403',?,'nfe','NF-e','Saída','403','1','2026-11-12T10:00:00','30.00','Autorizado',?,?,?,?)", (CN, k403, xml403, agora, agora))
+con.commit(); con.close()
+f3 = tmp / 'misto.pdf'
+pdf_dominio(f3, 'saida', '54.865.676/0001-77', PER, [(1, '12/11/2026', 401, 1, 'Consumidor A', 10.00, '65'), (2, '12/11/2026', 402, 1, 'Consumidor B', 20.00, '65'), (3, '12/11/2026', 403, 1, 'Empresa X', 30.00, '36'),
+                                                      (4, '12/11/2026', 404, 1, 'Consumidor C', 15.00, '65'), (5, '12/11/2026', 405, 1, 'Empresa Y', 99.00, '36')])
+rm = add.auditar(CN, [f3], ['nfce']); sm = {l['numero']: l['situacao'] for l in rm['linhas'] if l['numero'] in ('401', '402', '403', '404', '405')}
+assert sm == {'401': 'Conferida', '402': 'Conferida', '403': 'Outro tipo de nota', '404': 'Lançada sem XML', '405': 'Outro tipo de nota'}, sm          # a NF-e (espécie 36) é de outro tipo; a NFC-e (65) sem XML continua sendo falta de verdade
+assert rm['contagem']['Outro tipo de nota'] == 2 and rm['contagem']['Lançada sem XML'] == 1 and not any(l['situacao'] == 'Lançada sem XML' and l['numero'] in ('403', '405') for l in rm['linhas'])
+assert any('espécie 36' in l['observacao'] for l in rm['linhas'] if l['numero'] == '405')
+# o contrário: auditando NF-e, as NFC-e (espécie 65) do mesmo PDF são de outro tipo
+rn = add.auditar(CN, [f3], ['nfe']); sn = {l['numero']: l['situacao'] for l in rn['linhas'] if l['numero'] in ('401', '402', '403', '404', '405')}
+assert sn['403'] == 'Conferida' and sn['401'] == 'Outro tipo de nota' and sn['402'] == 'Outro tipo de nota' and sn['404'] == 'Outro tipo de nota' and sn['405'] == 'Lançada sem XML', sn          # 405 (NF-e sem XML) é falta de verdade
+# nada casou no tipo auditado: o Exato descobre o outro tipo pelo número e série que ele mesmo tem
+f4 = tmp / 'so_nfe.pdf'; pdf_dominio(f4, 'saida', '54.865.676/0001-77', PER, [(1, '12/11/2026', 403, 1, 'Empresa X', 30.00, '36'), (2, '12/11/2026', 406, 1, 'Consumidor Z', 8.00, '65')])
+r4 = add.auditar(CN, [f4], ['nfce']); s4 = {l['numero']: l for l in r4['linhas'] if l['numero'] in ('403', '406')}
+assert s4['403']['situacao'] == 'Outro tipo de nota' and 'NF-e' in s4['403']['observacao'] and s4['406']['situacao'] == 'Lançada sem XML', {k: v['situacao'] for k, v in s4.items()}
+assert 'Outro tipo de nota' not in [s for s in add.ATENCAO] and rm['status'] == 'divergencia'          # outro tipo não conta como divergência
 # empresa errada / total que não bate / tipo repetido
 f_err = tmp / 'outra.pdf'; pdf_dominio(f_err, 'saida', '11.222.333/0001-81', PER, [(1, '05/11/2026', 101, 1, 'X', 10.0)])
 try: add.auditar(CN, [f_err], ['nfe']); assert False
@@ -88,7 +110,7 @@ for _ in range(300):
     time.sleep(0.1)
 assert est['pronto'] and est['destino'].startswith('/auditoria-dominio/2'), est
 aid = est['destino'].rsplit('/', 1)[1]
-pg = c.get(est['destino']).text; assert 'Comparação com a Domínio' in pg and 'XML não lançado' in pg and 'Lançada sem XML' in pg and 'Gerar ZIP só dos 1 XML não lançados' in pg and f'/documentos/d107/pdf' in pg
+pg = c.get(est['destino']).text; assert 'Comparação com a Domínio' in pg and 'XML não lançado' in pg and 'Lançada sem XML' in pg and 'Gerar ZIP só dos 2 XML não lançados' in pg and f'/documentos/d107/pdf' in pg
 assert 'Conferida</span>' not in pg and 'Conferida</span>' in c.get(est['destino'] + '?situacao=Conferida').text
 assert c.get(est['destino'] + '/pdf').content[:4] == b'%PDF' and c.get('/auditoria-dominio/20260101_000000_11222333000181').status_code == 404
 assert 'Abrir' in c.get('/auditoria').text and aid in c.get('/auditoria').text
@@ -99,5 +121,5 @@ while time.time() < fim:
     jz = [j for j in exp.recentes(5) if j['filtros'].get('chaves')]
     if jz and jz[0]['estado'] != 'gerando': break
     time.sleep(0.1)
-assert jz[0]['estado'] == 'pronto' and jz[0]['notas'] == 1 and jz[0]['filtros']['chaves'] == [chaves[107]]          # o ZIP leva só o XML que não foi lançado
+assert jz[0]['estado'] == 'pronto' and jz[0]['notas'] == 2 and set(jz[0]['filtros']['chaves']) == {chaves[107], k403}          # o ZIP leva só os XML que não foram lançados (107 e a NF-e 403, que este PDF não traz)
 print('Exato Web (auditoria com a Domínio): OK')

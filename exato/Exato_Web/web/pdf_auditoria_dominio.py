@@ -30,8 +30,9 @@ def gerar(res, caminho, core=None):
               Paragraph('<b>XML não lançado:</b> o Exato tem o XML (autorizado, do período e do mesmo sentido), mas a nota não está no relatório da Domínio. Pode ser nota esquecida.', ST['corpo']), Spacer(1, 1.5 * mm),
               Paragraph('<b>Lançada sem XML:</b> a nota está lançada na Domínio e o Exato não tem o XML dela. <b>Valor/data diferente:</b> a nota existe nos dois lados, mas o valor ou a data não bate. <b>Lançada, mas cancelada:</b> a nota foi cancelada e continua lançada.', ST['corpo']), Spacer(1, 1.5 * mm),
               Paragraph('As notas conferidas (iguais nos dois lados) não aparecem na lista. A comparação é feita por número e série da nota.', ST['peq'])]
+    if c.get('Outro tipo de nota'): story += [Spacer(1, 2 * mm), Paragraph(f"{c['Outro tipo de nota']} nota(s) do relatório da Domínio são de outro tipo (por exemplo, NF-e num relatório de NFC-e) e ficaram de fora desta auditoria. Isso não é divergência.", ST['peq'])]
     for a in res.get('avisos') or []: story += [Spacer(1, 2 * mm), Paragraph('<font color="#B91C1C"><b>Atenção:</b></font> ' + escape(a), ST['corpo'])]
-    itens = [l for l in res['linhas'] if l['situacao'] != 'Conferida']
+    itens = [l for l in res['linhas'] if l['situacao'] not in ('Conferida', 'Outro tipo de nota')]
     story += [PageBreak(), E.Faixa('Notas para conferir', f'{len(itens)} nota(s)', E.ALERTA if ruim else E.AMBAR), Spacer(1, 4 * mm)]
     if not itens: story.append(Paragraph('Tudo conferido: as notas lançadas na Domínio batem com os XMLs do Exato.', ST['corpo']))
     else:
