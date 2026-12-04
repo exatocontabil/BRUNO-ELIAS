@@ -2,13 +2,14 @@
 # desinstala e confere que os dados ficam. Usado pelo GitHub Actions (nao precisa de ninguem na frente do computador).
 param([Parameter(Mandatory = $true)][string]$Instalador, [string]$Base = $env:RUNNER_TEMP)
 $ErrorActionPreference = 'Stop'
+trap { Write-Host "::error::Erro no teste (linha $($_.InvocationInfo.ScriptLineNumber)): $($_.Exception.Message)"; exit 1 }
 function Rodar($exe, $args2, $limite = 600) {
     # Nao usar Start-Process -Wait: ele tambem espera o site que o instalador deixa ligado (e nunca termina).
     $proc = Start-Process -FilePath $exe -ArgumentList $args2 -PassThru
     if (-not $proc.WaitForExit($limite * 1000)) { try { $proc.Kill() } catch { }; Falha "demorou mais de $limite s: $exe" }
     return $proc.ExitCode
 }
-function Falha($m) { Write-Host "FALHOU: $m" -ForegroundColor Red; if (Test-Path "$Base\setup.log") { Get-Content "$Base\setup.log" -Tail 60 }; exit 1 }
+function Falha($m) { Write-Host "::error::FALHOU: $m"; Write-Host "FALHOU: $m" -ForegroundColor Red; if (Test-Path "$Base\setup.log") { Get-Content "$Base\setup.log" -Tail 60 }; exit 1 }
 $alvo = Join-Path $Base 'ExatoWebTeste'; $dados = Join-Path $Base 'ExatoDadosTeste'
 Write-Host "Instalando $Instalador em $alvo (dados em $dados)..."
 $codigo = Rodar $Instalador "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$alvo`" /DADOS=`"$dados`" /LOG=`"$Base\setup.log`""

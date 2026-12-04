@@ -1,1 +1,1 @@
-2026-12-04 hosts-dobrava (nova tentativa: a montagem anterior falhou no teste do instalador)
+2026-12-04 hosts-dobrava (teste passa a mostrar o motivo da falha)
