@@ -1,10 +1,13 @@
-fastapi>=0.115
-uvicorn>=0.34
-jinja2>=3.1
-python-multipart>=0.0.20
+# Versões TESTADAS do site (fixas de propósito: uma versão nova de peça de terceiros, lançada de um dia para o outro, já derrubou a montagem do instalador).
+fastapi==0.165.0
+starlette==1.10.0
+uvicorn==0.55.0
+pydantic==2.14.4
+jinja2==3.1.6
+python-multipart==0.0.34
 cryptography>=41
-httpx>=0.28
+httpx==0.29.0
 reportlab>=4
 pillow>=10
-segno>=1.6
-pypdfium2>=4.30
+segno==1.6.6
+pypdfium2==5.15.2
