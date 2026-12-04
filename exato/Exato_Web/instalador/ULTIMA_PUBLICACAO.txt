@@ -1,1 +1,1 @@
-2026-12-04 hosts-dobrava (teste passa a mostrar o motivo da falha)
+2026-12-04 hosts-dobrava (teste mostra registro do site)

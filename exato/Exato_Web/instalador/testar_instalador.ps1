@@ -21,6 +21,8 @@ $ok = $false
 for ($i = 0; $i -lt 120 -and -not $ok; $i++) { Start-Sleep -Seconds 1; try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8443/saude' -UseBasicParsing -TimeoutSec 3; if ($r.Content -eq 'ok') { $ok = $true } } catch { } }
 if (-not $ok) {
     if (Test-Path "$dados\logs\servidor_saida.log") { Write-Host '--- registro do site ---'; Get-Content "$dados\logs\servidor_saida.log" -Tail 60 }
+    foreach ($n in 'servidor_saida.log', 'supervisor.log', 'servidor.log') { $f = "$dados\logs\$n"; if (Test-Path $f) { $t = (Get-Content $f -Tail 14 -ErrorAction SilentlyContinue) -join '%0A'; Write-Host "::error::registro $($n): $t" } else { Write-Host "::error::registro $($n) ausente" } }
+    try { $py = Join-Path $alvo 'python\python.exe'; $o = (& $py -c "import sys; sys.path.insert(0, r'$alvo\app'); import web.app" 2>&1 | Select-Object -Last 10) -join '%0A'; Write-Host "::error::importar o site: $o" } catch { Write-Host "::error::importar o site: $($_.Exception.Message)" }
     Falha 'o Exato nao ligou depois da instalacao'
 }
 Write-Host 'Exato respondeu. Conferindo a primeira abertura...'
