@@ -1,1 +1,1 @@
-2026-12-04 hosts-dobrava (pecas do site com versao fixa)
+2026-12-04 hosts-dobrava (fixa tambem a biblioteca de registro do FastAPI)
