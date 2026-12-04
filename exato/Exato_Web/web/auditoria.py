@@ -2,7 +2,7 @@
 
 Espelha o que o programa instalado faz em `_import_sat_audit` e `_finish_sat_audit` (V190) usando as mesmas rotinas de leitura, conferência, análise e PDF.
 Cada auditoria fica numa pasta própria (`<dados>/auditorias/<AAAAMMDD_HHMMSS_CNPJ>/`) com o resumo, o PDF e uma cópia dos Excels do SAT."""
-import json, threading, re, shutil, sys
+import json, os, threading, re, shutil, sys
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -110,12 +110,17 @@ def auditar(cnpj, arquivos, familias, data_ini, data_fim, enviado_por='', agora=
     return resumo
 
 
+def _escrever_atomico(caminho, texto):
+    """Grava num arquivo temporário e troca de uma vez: quem está lendo nunca pega o arquivo vazio ou pela metade."""
+    caminho = Path(caminho); tmp = caminho.with_name(caminho.name + '.tmp'); tmp.write_text(texto, encoding='utf-8'); os.replace(tmp, caminho)
+
+
 def _gravar(pasta, resumo):
-    """Grava o resumo completo (com as linhas) e uma versão LEVE (sem as linhas) para a lista de auditorias abrir rápido mesmo com empresas de milhares de notas."""
+    """Grava o resumo completo (com as linhas) e uma versão LEVE (sem as linhas) para a lista de auditorias abrir rápido mesmo com empresas de milhares de notas. Gravação atômica."""
     pasta = Path(pasta)
-    (pasta / 'resumo.json').write_text(json.dumps(resumo, ensure_ascii=False, indent=1), encoding='utf-8')
+    _escrever_atomico(pasta / 'resumo.json', json.dumps(resumo, ensure_ascii=False, indent=1))
     leve = {k: v for k, v in resumo.items() if k != 'linhas'}; leve['linhas_total'] = len(resumo.get('linhas') or [])
-    (pasta / 'resumo_leve.json').write_text(json.dumps(leve, ensure_ascii=False), encoding='utf-8')
+    _escrever_atomico(pasta / 'resumo_leve.json', json.dumps(leve, ensure_ascii=False))
 
 
 def ler_leve(aid):

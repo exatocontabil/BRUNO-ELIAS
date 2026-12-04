@@ -82,4 +82,24 @@ pl2 = Path(tempfile.mkdtemp(prefix='legado_')); (pl2 / 'Caddyfile').write_text(a
 class Ruim: returncode = 1
 assert en.ajustar_legado(pl2, rodar=lambda c: Ruim()) is False and (pl2 / 'Caddyfile').read_text(encoding='utf-8') == antigo          # não passou na conferência: nada muda
 assert en.ajustar_legado(Path(tempfile.mkdtemp()), rodar=lambda c: R()) is False        # sem arquivo: não quebra
+# ---- o arquivo de nomes do Windows NUNCA cresce (defeito antigo: gravar com tradução dava \r\r\n e cada leitura contava uma linha em branco a mais, dobrando o arquivo a cada atualização)
+import re as _re
+base_win = '# Copyright (c) 1993-2009 Microsoft Corp.\r\n#\r\n# This is a sample HOSTS file used by Microsoft TCP/IP for Windows.\r\n127.0.0.1\tlocalhost\r\n'
+h3 = Path(tempfile.mkdtemp()) / 'hosts'; en.gravar_hosts(h3, base_win)
+assert h3.read_bytes() == base_win.encode('ascii')          # grava exatamente o que recebeu (sem traduzir o fim de linha)
+tam = []
+for _ in range(6):
+    en.configurar(app, dados, 'fiscal.exemplo.com.br', hosts=h3, esperar_ca=10); tam.append(h3.stat().st_size)
+assert len(set(tam)) == 1 and b'\r\r' not in h3.read_bytes() and h3.read_bytes().count(b'Exato Web') == 1, tam          # seis configurações seguidas: o arquivo fica do mesmo tamanho
+# simula o arquivo estragado pelas versões antigas: cada linha separada por milhares de linhas em branco (e com \r\r\n)
+ruim = ''.join(l + '\r\r\n' * 16384 for l in base_win.split('\r\n') if l) + '127.0.0.1\tfiscal.exemplo.com.br\t# Exato Web\r\r\n'
+assert len(ruim) > 100 * 1024
+h4 = Path(tempfile.mkdtemp()) / 'hosts'; h4.write_bytes(ruim.encode('ascii')); antes = h4.stat().st_size
+ok, msg = en.reparar_hosts(h4); assert ok and 'consertado' in msg and h4.stat().st_size < 1000 < antes, (msg, h4.stat().st_size)
+t = h4.read_bytes().decode('ascii'); assert '127.0.0.1\tlocalhost' in t and 'fiscal.exemplo.com.br' in t and '# Copyright' in t and '\r\r' not in t and t.count('\r\n\r\n') < 5          # nenhum nome foi apagado
+ok, msg = en.reparar_hosts(h4); assert not ok and 'em ordem' in msg          # arquivo normal: não mexe
+assert en.compactar_hosts('a\r\r\n\r\r\n\r\r\nb\n\n\n') == 'a\r\n\r\nb\r\n' and en.compactar_hosts('') == ''
+# o instalador conserta o arquivo antes de configurar o endereço
+iss = (Path(__file__).resolve().parents[1] / 'instalador' / 'exato_web.iss').read_text(encoding='utf-8', errors='replace'); assert 'ConsertarArquivoDeNomes' in iss and '--reparar-hosts' in iss
+pyw = (Path(__file__).resolve().parents[1] / 'instalador' / 'arquivos' / 'endereco.pyw').read_text(encoding='utf-8'); assert '--reparar-hosts' in pyw and 'reparar_hosts' in pyw
 print('Exato Web (endereço seguro): OK')

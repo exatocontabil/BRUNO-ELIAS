@@ -9,7 +9,7 @@ Aqui o Exato lê o XML de cada compra do período e separa:
   sem_credito o código não permite e a nota também não fala em crédito: nada a fazer;
   sem_dado    não dá para saber (nunca é tratado como "sem crédito").
 Só lê o banco; nunca altera nota. A decisão fiscal continua sendo da pessoa."""
-import json, re, secrets, sqlite3, threading, unicodedata
+import json, os, re, secrets, sqlite3, threading, unicodedata
 import time as _time
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -219,7 +219,7 @@ def _calcular_mensal(pares):
                 res = _ler(cnpj, mes + '-01', mes + '-31', pausa=0.25)
                 with _trava_mensal:
                     m = _carregar_mensal(); m[f'{cnpj}|{mes}'] = {'sig': sig, 'lidas': res['lidas'], 'contagem': res['contagem'], 'valores': res['valores'], 'em': res['em']}
-                    _arquivo_mensal().write_text(json.dumps(m, ensure_ascii=False), encoding='utf-8')
+                    tmp = _arquivo_mensal().with_name('mensal.json.tmp'); tmp.write_text(json.dumps(m, ensure_ascii=False), encoding='utf-8'); os.replace(tmp, _arquivo_mensal())          # troca de uma vez: a tela nunca lê pela metade
             except Exception: pass
             _time.sleep(0.05)          # sem pressa: não atrapalha quem está usando o site
     finally: _calculando['ativo'] = False

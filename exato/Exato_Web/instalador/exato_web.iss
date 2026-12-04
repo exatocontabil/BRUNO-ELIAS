@@ -276,6 +276,16 @@ begin
   end;
 end;
 
+{ Versoes antigas dobravam as linhas em branco do arquivo de nomes do Windows a cada atualizacao; com milhoes de linhas o Windows deixa de le-lo e o endereco "some". Aqui o arquivo e consertado (so tira linhas em branco repetidas). }
+procedure ConsertarArquivoDeNomes(dados: String);
+var
+  tam, codigo: Integer;
+begin
+  if FileSize(ExpandConstant('{sys}\drivers\etc\hosts'), tam) then
+    if tam > 102400 then
+      ShellExec('runas', ExpandConstant('{app}\python\pythonw.exe'), '"' + ExpandConstant('{app}\app\endereco.pyw') + '" --reparar-hosts "' + dados + '"', '', SW_HIDE, ewWaitUntilTerminated, codigo);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -285,6 +295,7 @@ begin
       SaveStringToFile(ExpandConstant('{app}\app\endereco.txt'), 'https://' + SoONome(PaginaEndereco.Values[0]) + #13#10, False)
     else
       DeleteFile(ExpandConstant('{app}\app\endereco.txt'));
+    ConsertarArquivoDeNomes(Trim(PaginaDados.Values[0]));
     ConfigurarEndereco(SoONome(PaginaEndereco.Values[0]), Trim(PaginaDados.Values[0]));
   end;
 end;

@@ -81,4 +81,14 @@ res2 = aud.auditar(CN, [f], ['nfe'], '2026-09-01', '2026-09-30'); core.record_nf
 c.post('/auditoria/' + res2['id'] + '/buscar-faltantes', data={'csrf': tk}); fim = time.time() + 10
 while time.time() < fim and not aud.ler(res2['id']).get('busca'): time.sleep(.05)
 m2 = aud.ler(res2['id'])['busca']['mensagem']; assert 'esperar' in m2 or 'XML encontrado' in m2, m2
+
+# ---- gravação atômica: um leitor em paralelo nunca encontra a auditoria "sumida" enquanto ela é regravada
+import threading as _th
+vistos_none = []; parar_ = _th.Event()
+def leitor():
+    while not parar_.is_set():
+        if aud.ler(res['id']) is None: vistos_none.append(1)
+t_ = _th.Thread(target=leitor); t_.start()
+for i_ in range(150): aud.atualizar(res['id'], teste_concorrencia=i_)
+parar_.set(); t_.join(); assert not vistos_none, len(vistos_none)
 print('Exato Web fase 3 (buscar o que falta): OK')

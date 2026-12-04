@@ -68,11 +68,56 @@ def ambiente(dados):
     env = dict(os.environ); base = str(pasta_caddy(dados) / 'dados'); env['XDG_DATA_HOME'] = base; env['XDG_CONFIG_HOME'] = base; return env
 
 
+def _linhas_do_texto(texto):
+    """Quebra o texto em linhas aceitando \r\n, \r e \n (um arquivo estragado pode ter \r\r\n)."""
+    return re.split(r'\r\n|\r|\n', texto or '')
+
+
+def compactar_hosts(texto):
+    """O mesmo arquivo de nomes, sem as linhas em branco repetidas (no máximo uma em branco entre duas linhas) e sem espaço sobrando no fim das linhas."""
+    linhas = []
+    for l in _linhas_do_texto(texto):
+        l = l.rstrip()
+        if not l and (not linhas or not linhas[-1]): continue
+        linhas.append(l)
+    while linhas and not linhas[-1]: linhas.pop()
+    return '\r\n'.join(linhas) + ('\r\n' if linhas else '')
+
+
 def hosts_com(texto, nome, ip='127.0.0.1'):
-    """O arquivo de nomes do computador com `nome` apontando para `ip` (troca a linha antiga do Exato; não repete)."""
-    nome = normalizar(nome); linhas = [l for l in (texto or '').splitlines() if not (MARCA_HOSTS in l or re.search(r'\s' + re.escape(nome) + r'(\s|$)', l))]
-    while linhas and not linhas[-1].strip(): linhas.pop()
-    linhas.append(f'{ip}\t{nome}\t{MARCA_HOSTS}'); return '\r\n'.join(linhas) + '\r\n'
+    """O arquivo de nomes do computador com `nome` apontando para `ip` (troca a linha antiga do Exato; não repete; nunca deixa linhas em branco acumularem)."""
+    nome = normalizar(nome); linhas = [l for l in _linhas_do_texto(texto) if not (MARCA_HOSTS in l or re.search(r'\s' + re.escape(nome) + r'(\s|$)', l))]
+    compacto = compactar_hosts('\n'.join(linhas)).split('\r\n')
+    while compacto and not compacto[-1]: compacto.pop()
+    compacto.append(f'{ip}\t{nome}\t{MARCA_HOSTS}'); return '\r\n'.join(compacto) + '\r\n'
+
+
+def ler_hosts(caminho):
+    """Lê o arquivo de nomes SEM tradução de fim de linha."""
+    try: return Path(caminho).read_bytes().decode('utf-8', errors='replace')
+    except FileNotFoundError: return ''
+
+
+def gravar_hosts(caminho, texto):
+    """Grava EXATAMENTE o texto (com \r\n já dentro), sem deixar o Windows traduzir de novo: gravar com tradução fazia \r\r\n, e cada leitura seguinte contava uma linha em branco a mais (o arquivo dobrava a cada vez)."""
+    Path(caminho).write_bytes(texto.encode('ascii', errors='replace'))
+
+
+LIMITE_HOSTS_BYTES = 100 * 1024          # um arquivo de nomes normal tem poucos KB
+
+
+def reparar_hosts(hosts=None):
+    """Conserta o arquivo de nomes que ficou enorme (versões antigas dobravam as linhas em branco a cada atualização e o Windows deixava de ler o arquivo). Só tira linhas em branco repetidas: nenhum nome é apagado.
+    Devolve (consertou, mensagem)."""
+    hosts = Path(hosts or os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'drivers', 'etc', 'hosts'))
+    try: tam = hosts.stat().st_size
+    except OSError: return False, 'Arquivo de nomes não encontrado.'
+    if tam <= LIMITE_HOSTS_BYTES: return False, 'Arquivo de nomes em ordem.'
+    try:
+        atual = ler_hosts(hosts); novo = compactar_hosts(atual)
+        gravar_hosts(hosts, novo)
+    except OSError: return False, 'Não consegui consertar o arquivo de nomes (falta permissão de administrador).'
+    return True, f'Arquivo de nomes consertado: de {tam} para {len(novo)} bytes.'
 
 
 def configurado(dados):
@@ -122,8 +167,8 @@ def configurar(app_dir, dados, nome, hosts=None, esperar_ca=60):
     pasta_caddy(dados).mkdir(parents=True, exist_ok=True); arquivo_config(dados).write_text(caddyfile(nome), encoding='ascii')
     hosts = Path(hosts or os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', 'drivers', 'etc', 'hosts'))
     try:
-        atual = hosts.read_text(encoding='utf-8', errors='replace') if hosts.exists() else ''; novo = hosts_com(atual, nome)
-        if novo != atual: hosts.write_text(novo, encoding='ascii', errors='replace')
+        atual = ler_hosts(hosts); novo = hosts_com(atual, nome)
+        if novo != atual: gravar_hosts(hosts, novo)
     except OSError: return False, 'Não consegui registrar o endereço neste computador.'
     if sys.platform == 'win32':
         _rodar(['netsh', 'advfirewall', 'firewall', 'delete', 'rule', f'name={REGRA_FIREWALL}'])
