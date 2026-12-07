@@ -4,7 +4,7 @@ import json, os, re, secrets, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 
-from . import config, nucleo, pdf_docs
+from . import config, nucleo, pdf_docs, fator_r
 
 ID_RE = re.compile(r'^[0-9a-f]{16}$')
 _trava = threading.Lock()
@@ -70,9 +70,13 @@ def _executar_nfse(job, filtros):
     core = nucleo.core(); pdf = nucleo.modulo('exato_nfse_pdf')
     try:
         rows = [r for r in core.db_list_documents(cnpj=filtros['empresa'], family='nfse', limit=200000, date_from=filtros['de'], date_to=filtros['ate']) if r.get('status') != 'Evento']
-        data = []
+        data = []; regras = fator_r.carregar()
         for r in rows:
-            try: data.append(pdf.report_row_from_xml(bytes(r['xml']), filtros['empresa'], 'Cancelada' if r.get('status') == 'Cancelado' else 'Autorizada'))
+            try:
+                linha = pdf.report_row_from_xml(bytes(r['xml']), filtros['empresa'], 'Cancelada' if r.get('status') == 'Cancelado' else 'Autorizada')
+                try: fator_r.acrescentar(linha, r['xml'], regras); linha['regime'] = fator_r.regime_do_xml(r['xml'])          # Fator R: nunca derruba o relatório
+                except Exception: linha.update(servico_cod='', servico_desc='', fator_r='—', fator_grupo='', regime='')
+                data.append(linha)
             except Exception: continue
         if not data: raise RelatorioErro('Não há NFS-e neste filtro para o relatório.')
         job['total'] = len(data); _salvar(job); empresa = core.db_get_company_name(filtros['empresa']) or ''

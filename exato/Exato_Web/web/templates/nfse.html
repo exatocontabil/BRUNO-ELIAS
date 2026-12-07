@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block titulo %}NFS-e — Exato{% endblock %}
-{% block corpo %}<h1>Conferência e relatório de NFS-e</h1><p class="sub">Veja o que existe de NFS-e da empresa (prestadas e tomadas, autorizadas e canceladas separadas), o que merece conferência e gere o relatório mensal em PDF.</p>
+{% block corpo %}<h1>Conferência e relatório de NFS-e</h1><p class="sub">Veja o que existe de NFS-e da empresa (prestadas e tomadas, autorizadas e canceladas separadas), o que merece conferência e gere o relatório mensal em PDF. O relatório mostra também quais notas prestadas entram no Fator R (<a href="/fator-r">ver e ajustar a lista</a>).</p>
 {% if erro %}<div class="aviso erro">{{ erro }}</div>{% endif %}
 <form method="get" action="/nfse" class="card"><div class="linha"><div><label>Empresa</label><select name="empresa" required><option value="">Escolha</option>{% for e in empresas %}<option value="{{ e.cnpj }}" {{ 'selected' if e.cnpj==sel }}>{{ e.nome }}</option>{% endfor %}</select></div>
 <div><label>De</label><input type="date" name="de" value="{{ de }}"></div><div><label>Até</label><input type="date" name="ate" value="{{ ate }}"></div><button>Conferir</button></div></form>

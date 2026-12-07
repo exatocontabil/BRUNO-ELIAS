@@ -6,7 +6,7 @@ from html import escape
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, Spacer, PageBreak, CondPageBreak, KeepTogether
 
-from . import nucleo, pdf_estilo as E
+from . import nucleo, pdf_estilo as E, fator_r as FR
 
 ZERO = Decimal('0.00')
 ST = E.ST
@@ -15,6 +15,47 @@ ST = E.ST
 def _p(txt, direita=False, neg=False, cor=None):
     est = ST[('neg' if neg else 'cel') + ('r' if direita else '')]
     return Paragraph(f'<font color="{cor}">{txt}</font>' if cor else txt, est)
+
+
+def _fator_txt(r):
+    f = r.get('fator_r') or '—'
+    return f'<font color="{E.AZUL}"><b>Sim</b></font>' if f == 'Sim' else escape(f)
+
+
+def _linha_fator(res):
+    """Uma linha de texto: quantas notas do mês entram no Fator R (só autorizadas)."""
+    q1, v1 = res['sim']; q2, v2 = res['nao']; q3, v3 = res['sem']
+    t = f'<b>Fator R</b> (autorizadas): <font color="{E.AZUL}"><b>{q1} nota(s) • {E.dinheiro(v1)}</b></font> entram na lista  •  {q2} nota(s) • {E.dinheiro(v2)} fora da lista'
+    if q3: t += f'  •  {q3} nota(s) sem código de serviço'
+    return Paragraph(t, ST['peq'])
+
+
+def _bloco_fator_r(rows):
+    """Resumo do Fator R no fim do relatório + serviços prestados por código. Só aparece se houver nota prestada."""
+    prest = [r for r in rows if r.get('tipo') == 'Prestado']
+    if not prest: return []
+    res = FR.resumo(prest); W = E.LARG; cw = (W - 12) / 3
+    q1, v1 = res['sim']; q2, v2 = res['nao']; q3, v3 = res['sem']; qc, vc = res['canc']
+    nao_simples = sum(1 for r in prest if r.get('regime') == '1')
+    out = [PageBreak(), Spacer(1, 2 * mm), E.Faixa('Fator R — serviços prestados', 'Pelo código do serviço que está em cada nota', E.AZUL), Spacer(1, 3 * mm),
+           E.lado_a_lado(E.Cartao('Entram no Fator R', E.dinheiro(v1), f'{q1} nota(s) autorizada(s)', E.AZUL, cw, 22),
+                         E.lado_a_lado(E.Cartao('Fora da lista do Fator R', E.dinheiro(v2), f'{q2} nota(s) autorizada(s)', E.MUDO, cw, 22),
+                                       E.Cartao('Sem código de serviço', E.dinheiro(v3), f'{q3} nota(s)' if q3 else 'nenhuma nota', E.AMBAR if q3 else E.MUDO, cw, 22), cw, cw, 6), cw, 2 * cw + 6, 6), Spacer(1, 4 * mm)]
+    cab = ['Código', 'Serviço (como está na nota)', 'Fator R', 'Notas', 'Valor']; lw = [24, 138, 24, 24, 59]; linhas = [[Paragraph(x, ST['cabr'] if i >= 3 else ST['cab']) for i, x in enumerate(cab)]]
+    for c in res['codigos']:
+        linhas.append([_p(escape(c['cod'] or '—')), _p(escape(E.ajustar(c['desc'] or '—', lw[1]))), Paragraph(_fator_txt({'fator_r': c['fator_r']}), ST['cel']), _p(str(c['qtd']), 1), _p(E.dinheiro(c['valor']), 1)])
+    if len(linhas) == 1: linhas.append([_p('Nenhuma nota prestada autorizada.')] + [''] * 4)
+    n = len(linhas); l = [''] * 5; l[0] = _p('Total (autorizadas)', neg=True); l[3] = _p(str(q1 + q2 + q3), 1, True); l[4] = _p(E.dinheiro(v1 + v2 + v3), 1, True); linhas.append(l)
+    extra = [('BACKGROUND', (0, n), (-1, n), E.hx(E.SUAVE)), ('SPAN', (0, n), (2, n)), ('LINEABOVE', (0, n), (-1, n), 0.8, E.hx(E.AZUL))]
+    if qc:
+        m = len(linhas); l = [''] * 5; l[0] = _p('Canceladas (à parte, não somadas acima)', neg=True, cor=E.ALERTA); l[3] = _p(str(qc), 1, True, E.ALERTA); l[4] = _p(E.dinheiro(vc), 1, True, E.ALERTA); linhas.append(l)
+        extra += [('BACKGROUND', (0, m), (-1, m), E.hx(E.ROSA)), ('SPAN', (0, m), (2, m))]
+    out.append(E.tabela(linhas, lw, E.AZUL, direita=(3, 4), extra=extra, tam=8))
+    aviso = ('O Fator R vale para a ATIVIDADE (o CNAE) da empresa; o código do serviço da nota é só um indício. A lista usada aqui é a da tela "Fator R" do Exato e pode ser ajustada por você. '
+             'Notas canceladas não entram nas somas. A decisão do enquadramento é do contador.')
+    if nao_simples: aviso += f' Atenção: {nao_simples} nota(s) prestada(s) dizem que o prestador não é optante pelo Simples Nacional.'
+    out += [Spacer(1, 2 * mm), Paragraph(aviso, ST['peq'])]
+    return out
 
 
 def gerar_relatorio_mensal(rows, output_path, company_name='', cnpj='', period_label='Todo o período', logo_path=None, title='Relatório mensal de NFS-e'):
@@ -58,18 +99,23 @@ def gerar_relatorio_mensal(rows, output_path, company_name='', cnpj='', period_l
             E.Cartao('ISS pago fora', E.dinheiro(t['iss_fora']) if t['fora_qtd'] else '—', f"{t['fora_qtd']} nota(s)" if t['fora_qtd'] else 'nenhuma nota', E.AMBAR if t['fora_qtd'] else E.MUDO, cw4, 22),
             E.Cartao('Canceladas', E.dinheiro(t['canc_valor']), f"{t['canc_qtd']} nota(s) • fora dos valores", E.ALERTA if t['canc_qtd'] else E.MUDO, cw4, 22), cw4, cw4, 6), cw4, 2 * cw4 + 6, 6), cw4, 3 * cw4 + 12, 6), Spacer(1, 4 * mm)]
         tit = ['Nº', 'Emissão', 'Prestador' if not prest else 'Tomador', 'CNPJ / CPF', 'Valor', 'Alíq.', 'ISS', 'ISS retido', 'ISS fora?', 'Município de incidência', 'Situação']
-        lw = [12, 22, 52, 36, 24, 14, 22, 14, 14, 32, 27]; direita = (4, 5, 6); linhas = [[Paragraph(x, ST['cabr'] if i in direita else ST['cab']) for i, x in enumerate(tit)]]; extra = []
+        lw = [12, 22, 52, 36, 24, 14, 22, 14, 14, 32, 27]
+        if prest: tit.insert(10, 'Fator R'); lw = [12, 22, 40, 34, 24, 14, 22, 14, 14, 28, 18, 27]
+        ncol = len(tit); direita = (4, 5, 6); linhas = [[Paragraph(x, ST['cabr'] if i in direita else ST['cab']) for i, x in enumerate(tit)]]; extra = []
         for i, r in enumerate(itens, 1):
             ruim = r.get('situacao') == 'Cancelada'
             v = [escape(E.ajustar(r.get('numero') or '', lw[0])), E.data_br(r.get('data')), escape(E.ajustar(r.get('nome') or '—', lw[2])), E.cnpj_fmt(r.get('doc')), E.dinheiro(r.get('valor') or 0), nf._aliq(r.get('aliquota')), E.dinheiro(r.get('iss')),
                  escape(str(r.get('iss_retido') or '—')), escape(str(r.get('iss_fora') or '—')), escape(E.ajustar(r.get('municipio') or '—', lw[9])), E.selo(r.get('situacao') or '')]
+            if prest: v.insert(10, _fator_txt(r))
             linhas.append([Paragraph(x, ST['celr'] if k in direita else ST['cel']) for k, x in enumerate(v)])
             if ruim: extra.append(('BACKGROUND', (0, i), (-1, i), E.hx(E.ROSA)))
         n = len(itens) + 1
-        l = [''] * 11; l[0] = _p('Total do mês (autorizadas)', neg=True); l[4] = _p(E.dinheiro(t['valor']), 1, True); l[6] = _p(E.dinheiro(t['iss']), 1, True); l[10] = _p(f"{t['qtd']} nota(s)", neg=True); linhas.append(l)
+        l = [''] * ncol; l[0] = _p('Total do mês (autorizadas)', neg=True); l[4] = _p(E.dinheiro(t['valor']), 1, True); l[6] = _p(E.dinheiro(t['iss']), 1, True); l[ncol - 1] = _p(f"{t['qtd']} nota(s)", neg=True); linhas.append(l)
         extra += [('BACKGROUND', (0, n), (-1, n), E.hx(E.SUAVE)), ('SPAN', (0, n), (3, n)), ('LINEABOVE', (0, n), (-1, n), 0.8, E.hx(cor))]
+        if prest and any(r.get('fator_r') for r in itens): story += [_linha_fator(FR.resumo(itens)), Spacer(1, 2 * mm)]
         story.append(E.tabela(linhas, lw, cor, direita=direita, extra=extra, tam=8))
 
+    story += _bloco_fator_r(rows)
     aq = tot['pq'] + tot['tq']; av = tot['pv'] + tot['tv']
     fin = [[Paragraph('Totais do período', ST['cab']), Paragraph('Notas', ST['cabr']), Paragraph('Valor', ST['cabr']), Paragraph('ISS', ST['cabr'])],
            [_p('Serviços prestados — autorizadas'), _p(str(tot['pq']), 1), _p(E.dinheiro(tot['pv']), 1), _p(E.dinheiro(tot['pi']), 1)],

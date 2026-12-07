@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, auditoria_dominio as add, auditoria_completa as acp, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
+from . import fator_r, atualizacao, espaco, tarefas as tf, primeiros_passos as pp, auditoria as aud, backup, contas, diagnostico, importar, restauracao, credito_simples as cs, auditoria_dominio as add, auditoria_completa as acp, indices as indices_banco, pdf_credito, exatinho as exa, exatinho_log as exalog, exportar as exp, nfse_conferencia as nfc, config, manifestacao as manif, nucleo, relatorios as rel, seguranca
 from .agendador import Agendador
 from .busca import Motor
 from .cofre import Cofre, CofreErro, carregar_chave_mestra, ler_pfx
@@ -396,6 +396,27 @@ def criar_app(importador=None, iniciar_agendador=False, nfse_transport=None, man
         antes = dict(motor.cfg.get('contador_por_empresa') or {}); motor.cfg['contador_por_empresa'] = novo; motor.salvar_cfg()
         mudou = sum(1 for d in set(antes) | set(novo) if antes.get(d) != novo.get(d)); log(u, 'CONTADORES_POR_EMPRESA', f'{len(novo)} definidos, {mudou} alterados')
         return RedirectResponse(_msg('/contadores', 'ok', f'Salvo: {len(novo)} empresa(s) com contador definido' + (f' ({mudou} alterada(s)).' if mudou else '.')), status_code=303)
+
+    # ------------------------------------------------------------ Fator R (serviços prestados, Simples Nacional)
+    @app.get('/fator-r', response_class=HTMLResponse)
+    def fator_r_tela(request: Request, ok: str = '', erro: str = ''):
+        u, r = exigir(request)
+        if r: return r
+        rg = fator_r.carregar()
+        return pagina(request, 'fator_r.html', {'grupos': [dict(g, ligado=g['id'] not in rg['desligados']) for g in fator_r.GRUPOS], 'incluir': ', '.join(rg['incluir']), 'retirar': ', '.join(rg['retirar']), 'ok': ok, 'erro': erro, 'tela': 'nfse'}, user=u)
+
+    @app.post('/fator-r')
+    async def fator_r_salvar(request: Request):
+        return await run_in_threadpool(_fator_r_salvar, request, await request.form())
+
+    def _fator_r_salvar(request, f):
+        u, r = exigir(request)
+        if r: return r
+        if not csrf_ok(request, str(f.get('csrf') or '')): return RedirectResponse(_msg('/fator-r', 'erro', 'A página expirou. Tente de novo.'), status_code=303)
+        ligados = {str(v) for k, v in f.multi_items() if k == 'grupo'}; desligados = [g['id'] for g in fator_r.GRUPOS if g['id'] not in ligados]
+        dados = fator_r.salvar(desligados, str(f.get('incluir') or ''), str(f.get('retirar') or ''))
+        log(u, 'FATOR_R_LISTA', f"{len(fator_r.GRUPOS) - len(dados['desligados'])} grupos ligados, {len(dados['incluir'])} códigos acrescentados, {len(dados['retirar'])} retirados")
+        return RedirectResponse(_msg('/fator-r', 'ok', 'Lista do Fator R salva. Vale já no próximo relatório de NFS-e.'), status_code=303)
 
     @app.post('/certificados/remover')
     def certificado_remover(request: Request, empresa: str = Form(''), csrf: str = Form('')):
