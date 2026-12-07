@@ -51,6 +51,7 @@ def _executar(job, filtros):
         empresa = (core.db_get_company_name(unico) or '') if unico else ''
         job['total'] = len(rows); _salvar(job)
         linhas = core.relatorio_documentos_linhas(rows)
+        linhas = fator_r.enriquecer_linhas(rows, linhas, str(core.DB_PATH))          # Fator R nas NFS-e prestadas
         periodo = (f"{filtros['de'][8:]}/{filtros['de'][5:7]}/{filtros['de'][:4]} a {filtros['ate'][8:]}/{filtros['ate'][5:7]}/{filtros['ate'][:4]}" if filtros['de'] and filtros['ate'] else 'Todo o período')
         rotulos = [x for x in (f"Tipo: {filtros['tipo']}" if filtros['tipo'] else '', f"Movimentação: {filtros['mov']}" if filtros['mov'] else '') if x]
         logo = core.LOGO_PATH if getattr(core, 'LOGO_PATH', None) and Path(core.LOGO_PATH).exists() else None

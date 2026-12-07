@@ -6,7 +6,7 @@ from html import escape
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle, PageBreak, CondPageBreak, KeepTogether
 
-from . import nucleo, pdf_estilo as E
+from . import nucleo, pdf_estilo as E, fator_r as FR
 
 ZERO = Decimal('0.00')
 ST = E.ST
@@ -80,12 +80,18 @@ def gerar(linhas, caminho, empresa='', cnpj='', periodo='Todo o período', filtr
         if fam == 'nfse':
             fora = [r for r in aut if r.get('iss_fora') == 'SIM']; iss_a = sum((rp._dec(r.get('iss')) for r in aut), ZERO); iss_f = sum((rp._dec(r.get('iss')) for r in fora), ZERO); iss_r = sum((rp._dec(r.get('iss')) for r in aut if r.get('iss_retido') == 'Sim'), ZERO)
             story += [Spacer(1, 2 * mm), Paragraph(f'ISS das autorizadas: <b>{E.dinheiro(iss_a)}</b>  •  ISS retido: <b>{E.dinheiro(iss_r)}</b>  •  ISS pago fora do município do prestador: <b>{E.dinheiro(iss_f)}</b> ({len(fora)} nota(s))', ST['corpo'])]
+            if saida and any(r.get('fator_r') for r in itens):
+                rf = FR.resumo([dict(r, tipo='Prestado', situacao=r.get('situacao')) for r in itens]); q1, v1 = rf['sim']; q2, v2 = rf['nao']; q3, v3 = rf['sem']
+                story += [Spacer(1, 1 * mm), Paragraph(f'<b>Fator R</b> (autorizadas): <font color="{E.AZUL}"><b>{q1} nota(s) • {E.dinheiro(v1)}</b></font> entram na lista  •  {q2} nota(s) • {E.dinheiro(v2)} fora da lista' + (f'  •  {q3} nota(s) sem código de serviço' if q3 else '')
+                          + '. O Fator R vale para a atividade (CNAE) da empresa; o código do serviço da nota é só um indício (lista ajustável na tela "Fator R").', ST['corpo'])]
         if fam in ('nfe', 'nfce') and saida:
             for serie, faixas in numeracao.lacunas(itens).items():
                 story += [Spacer(1, 2 * mm), Paragraph(f'<font color="{E.ALERTA}"><b>Numeração faltando</b></font> (série {escape(serie)}, {numeracao.total_faltando(faixas)} número(s)): {escape(numeracao.texto_faixas(faixas, 30))}. Se o número foi inutilizado na SEFAZ, é normal faltar.', ST['corpo'])]
         story.append(Spacer(1, 4 * mm))
         if fam == 'nfse':
-            tit = ['Nº', 'Emissão', 'Outra parte', 'CNPJ / CPF', 'Valor', 'Alíq.', 'ISS', 'Retido', 'ISS fora?', 'Município', 'Situação', 'Exp.']; larg = [15, 18, 60, 31, 22, 12, 19, 15, 14, 31, 20, 12]; direita = (4, 5, 6); vi = 4; i_parte = 2; i_mun = 9
+            tit = ['Nº', 'Emissão', 'Outra parte', 'CNPJ / CPF', 'Valor', 'Alíq.', 'ISS', 'Retido', 'ISS fora?', 'Município', 'Situação', 'Exp.']; larg = [15, 20, 58, 31, 22, 12, 19, 15, 14, 31, 20, 12]; direita = (4, 5, 6); vi = 4; i_parte = 2; i_mun = 9
+            com_fator = bool(saida and any(r.get('fator_r') for r in itens))
+            if com_fator: tit.insert(10, 'Fator R'); larg = [15, 20, 46, 31, 22, 12, 19, 15, 14, 27, 16, 20, 12]
         elif fam == 'nfe' and not saida:
             tit = ['Nº', 'Série', 'Emissão', 'Outra parte', 'Chave de acesso', 'Valor', 'Optante pelo Simples Nacional?', 'Permite aproveitamento?', 'Situação', 'Exp.']; larg = [14, 12, 18, 46, 66, 24, 22, 38, 18, 11]; direita = (5,); vi = 5; i_parte = 3; i_mun = None
             cred_ok = [r for r in aut if r.get('credito') == 'Sim']; cred_total = sum((rp._dec(r.get('cred_valor')) for r in cred_ok), ZERO)
@@ -100,13 +106,14 @@ def gerar(linhas, caminho, empresa='', cnpj='', periodo='Todo o período', filtr
             if fam == 'nfse':
                 lin = [E.ajustar(r['numero'], larg[0]), E.data_br(r['data']), parte, E.cnpj_fmt(r.get('doc')), E.dinheiro(r['valor']), (f"{rp._dec(r['aliquota']):.2f}".replace('.', ',') + '%') if r.get('aliquota') not in (None, '') else '—',
                        E.dinheiro(r['iss']) if r.get('iss') not in (None, '') else '—', r.get('iss_retido') or '—', r.get('iss_fora') or '—', E.ajustar(r.get('municipio') or '—', larg[i_mun]), r['situacao'], exp]
+                if com_fator: lin.insert(10, r.get('fator_r') or '—')
             elif fam == 'nfe' and not saida:
                 cred = r.get('credito') or '—'
                 if cred == 'Sim': cred = 'Sim' + (f" • {E.dinheiro(r['cred_valor'])}" if r.get('cred_valor') else '') + ((f" • {rp._dec(r['cred_aliq']):.2f}".replace('.', ',') + '%') if r.get('cred_aliq') else '')
                 lin = [E.ajustar(r['numero'], larg[0]), r['serie'] or '—', E.data_br(r['data']), parte, r['chave'] or '—', E.dinheiro(r['valor']), r.get('optante') or '—', E.ajustar(cred, larg[7]), r['situacao'], exp]
             else:
                 lin = [E.ajustar(r['numero'], larg[0]), r['serie'] or '—', E.data_br(r['data']), parte, r['chave'] or '—', E.dinheiro(r['valor']), r['situacao'], exp]
-            lin = [Paragraph(E.selo(x) if k == i_sit else escape(str(x)), ST['celr'] if k in direita else ST['cel']) for k, x in enumerate(lin)]
+            lin = [Paragraph(E.selo(x) if k == i_sit else (f'<font color="{E.AZUL}"><b>Sim</b></font>' if (fam == 'nfse' and tit[k] == 'Fator R' and x == 'Sim') else escape(str(x))), ST['celr'] if k in direita else ST['cel']) for k, x in enumerate(lin)]
             corpo_t.append(lin)
             if rp._cancelada(r) and r.get('exportada'): extra.append(('BACKGROUND', (0, i), (-1, i), E.hx(E.ROSA)))
             feitos += 1
@@ -118,5 +125,10 @@ def gerar(linhas, caminho, empresa='', cnpj='', periodo='Todo o período', filtr
             l = [''] * len(tit); l[0] = Paragraph(f'<font color="{cor_t}"><b>{rot}</b></font>', ST['neg']); l[vi] = Paragraph(f'<font color="{cor_t}"><b>{E.dinheiro(val)}</b></font>', ST['negr']); corpo_t.append(l)
         extra += [('BACKGROUND', (0, n), (-1, n + 1), E.hx(E.SUAVE)), ('SPAN', (0, n), (vi - 1, n)), ('SPAN', (0, n + 1), (vi - 1, n + 1)), ('LINEABOVE', (0, n), (-1, n), 0.8, E.hx(cor))]
         story.append(E.tabela(corpo_t, larg, cor, direita=direita, extra=extra, tam=7.8))
+        if fam == 'nfse' and saida and any(r.get('fator_r') for r in itens):
+            rf = FR.resumo([dict(r, tipo='Prestado') for r in itens]); cab = ['Código', 'Serviço (como está na nota)', 'Fator R', 'Notas', 'Valor']; lc = [24, 140, 24, 24, 57]
+            ct = [[Paragraph(x, ST['cabr'] if i >= 3 else ST['cab']) for i, x in enumerate(cab)]]
+            for c in rf['codigos']: ct.append([Paragraph(escape(c['cod'] or '—'), ST['cel']), Paragraph(escape(E.ajustar(c['desc'] or '—', lc[1])), ST['cel']), Paragraph((f'<font color="{E.AZUL}"><b>Sim</b></font>' if c['fator_r'] == 'Sim' else escape(c['fator_r'])), ST['cel']), Paragraph(str(c['qtd']), ST['celr']), Paragraph(E.dinheiro(c['valor']), ST['celr'])])
+            story += [Spacer(1, 5 * mm), CondPageBreak(40 * mm), Paragraph('<b>Serviços prestados por código</b> (só autorizadas; as canceladas não entram)', ST['corpo']), Spacer(1, 2 * mm), E.tabela(ct, lc, cor, direita=(3, 4), tam=7.8)]
     if not linhas: story += [PageBreak(), Paragraph('Nenhum documento neste filtro.', ST['h2'])]
     return E.montar(caminho, meta, story, 'Relatório de documentos fiscais')

@@ -50,6 +50,16 @@ try:
     for esperado in ('fator r', 'entram no fator r', '01.01.01', '17.01.01', '17.14.01', '01.07.01', 'fora da lista do fator r', 'não é um enquadramento'.replace('não é um enquadramento', 'decisão do enquadramento é do contador')): assert esperado in baixo, (esperado, texto[-1500:])
 except ImportError: pass
 
+
+# ---- relatório de DOCUMENTOS FISCAIS (o da tela Documentos): NFS-e prestadas também mostram o Fator R
+jd = rel.pedir(CN, 'nfse', '', '', '', 'maria', em_segundo_plano=False); jd = rel.ler(jd['id']); assert jd['estado'] == 'pronto', jd
+pdfd = rel.caminho_pdf(jd['id']); assert pdfd and pdfd.read_bytes()[:5] == b'%PDF-'
+try:
+    import pypdfium2 as pdfium
+    doc = pdfium.PdfDocument(str(pdfd)); baixo = ' '.join(doc[i].get_textpage().get_text_range() for i in range(len(doc))).lower()
+    for esperado in ('fator r', 'serviços prestados por código', '01.01.01', '17.14.01', 'entram na lista'): assert esperado in baixo, (esperado, baixo[:1500])
+except ImportError: pass
+
 # ---- tela
 core.db_auth_register_user('Maria Teste', 'maria@exemplo.com.br', 'SenhaForte#2026'); config.EXIGIR_2FA = False
 cl = TestClient(app, base_url='http://testserver', follow_redirects=False); cl.get('/login'); tk = cl.cookies.get('exato_csrf')

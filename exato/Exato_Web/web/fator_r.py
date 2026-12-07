@@ -137,3 +137,28 @@ def regime_do_xml(xml):
     for el in root.iter():
         if _local(el.tag) == 'opSimpNac': return (el.text or '').strip()
     return ''
+
+
+def enriquecer_linhas(rows_db, linhas, db_path, regras=None):
+    """Relatório de DOCUMENTOS FISCAIS: põe código do serviço e Fator R nas linhas de NFS-e PRESTADAS.
+    `linhas` vêm do núcleo na mesma ordem de `rows_db` (sem os eventos); cada par é conferido pela chave de acesso. O XML é lido em lotes de 300 e descartado. Nunca levanta erro."""
+    import sqlite3
+    try:
+        regras = regras or carregar(); pares = []
+        validas = [r for r in (rows_db or []) if r.get('status') != 'Evento' and str(r.get('family') or '').lower() in ('nfe', 'nfce', 'cte', 'nfse')]
+        if len(validas) != len(linhas): return linhas          # ordem não bate: melhor não marcar nada do que marcar a nota errada
+        for r, l in zip(validas, linhas):
+            if l.get('familia') == 'nfse' and l.get('movimentacao') == 'Prestado' and str(r.get('access_key') or '') == str(l.get('chave') or ''): pares.append((r, l))
+        for i in range(0, len(pares), 300):
+            lote = pares[i:i + 300]; ids = [r['doc_id'] for r, _ in lote]; xmls = {}
+            try:
+                con = sqlite3.connect(db_path, timeout=30)
+                try:
+                    for did, x in con.execute(f"SELECT doc_id, xml FROM documents WHERE doc_id IN ({','.join('?' * len(ids))})", ids).fetchall(): xmls[did] = bytes(x or b'')
+                finally: con.close()
+            except sqlite3.Error: xmls = {}
+            for r, l in lote:
+                cod, desc = codigo_do_xml(xmls.get(r['doc_id'], b'')); fr, grupo = situacao(cod, regras)
+                l.update(servico_cod=cod, servico_desc=desc, fator_r=fr, fator_grupo=grupo, tipo='Prestado', regime=regime_do_xml(xmls.get(r['doc_id'], b'')))
+    except Exception: pass
+    return linhas
